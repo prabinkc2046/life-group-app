@@ -1,0 +1,60 @@
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Streamlit secrets
+.streamlit/secrets.toml
+secrets.toml
+
+# Google credentials
+*.json
+*.pem
+*.key
+
+# Environment variables
+.env
+.env.*
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# macOS
+.DS_Store
+
+# IDE configuration
+.vscode/
+.idea/
+
+# Testing and database setup scripts
+test_*.py
+create-secret.py
+create_secret.py
+setup_database.py
+deployment_check.py
+
+# Database backups and exports
+*.csv
+*.xlsx
+*.zip
+*.log
+backups/
+
+# Backup copies
+* copy.py
+* copy *.py
+*.bak
+*.backup
+
+# Test scripts
+*_test.py
+test_*.py
+
+# One-time configuration scripts
+configure_oauth.py
+create_admin.py
+setup_db.py
+setupdb.py

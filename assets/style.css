@@ -1,0 +1,560 @@
+/* ==========================================
+   GLOBAL COLOUR THEME
+========================================== */
+
+:root {
+  --primary: #185c4a;
+  --primary-dark: #103f34;
+  --primary-light: #e4f0e9;
+
+  --background: #f7f8f5;
+  --surface: #ffffff;
+
+  --text: #183b32;
+  --muted: #6b7c75;
+
+  --border: #dfe8e2;
+
+  --gold: #c69b57;
+  --success: #218765;
+  --warning: #d69b39;
+  --danger: #c45c5c;
+
+  --radius: 18px;
+
+  --shadow: 0 4px 18px rgba(20, 65, 48, 0.045);
+}
+
+/* ==========================================
+   MAIN APPLICATION
+========================================== */
+
+.stApp {
+  background-color: var(--background);
+}
+
+.block-container {
+  padding-top: 2.8rem;
+  padding-bottom: 4rem;
+  max-width: 1350px;
+}
+
+h1,
+h2,
+h3 {
+  color: var(--text);
+  letter-spacing: -0.5px;
+}
+
+h1 {
+  font-weight: 750;
+}
+
+h2,
+h3 {
+  font-weight: 650;
+}
+
+hr {
+  border-color: var(--border);
+}
+
+/* ==========================================
+   SIDEBAR
+========================================== */
+
+section[data-testid="stSidebar"] {
+  background-color: #eaf2ed;
+  border-right: 1px solid #dfe9e2;
+}
+
+section[data-testid="stSidebar"] [data-testid="stSidebarContent"] {
+  padding-top: 0.8rem;
+}
+
+.sidebar-brand {
+  padding: 12px 0 18px 0;
+}
+
+.sidebar-brand-icon {
+  font-size: 32px;
+  margin-bottom: 6px;
+}
+
+.sidebar-brand-title {
+  color: var(--primary);
+  font-size: 23px;
+  font-weight: 750;
+  letter-spacing: -0.7px;
+}
+
+.sidebar-brand-subtitle {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 3px;
+}
+
+.sidebar-section {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #71877b;
+  letter-spacing: 1.5px;
+  margin-top: 20px;
+  margin-bottom: 10px;
+}
+
+.sidebar-profile {
+  background: #ffffff;
+  padding: 15px;
+  border-radius: 15px;
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.sidebar-avatar {
+  width: 43px;
+  height: 43px;
+  min-width: 43px;
+  border-radius: 50%;
+  background: var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  font-size: 19px;
+  font-weight: 700;
+}
+
+.sidebar-name {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.sidebar-role {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 3px;
+}
+
+.sidebar-footer {
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 15px 0;
+}
+
+/* ==========================================
+   BUTTONS
+========================================== */
+
+.stButton button,
+.stFormSubmitButton button {
+  min-height: 45px;
+  border-radius: 11px;
+  font-weight: 600;
+  transition: all 0.2s ease;
+}
+
+.stButton button:hover,
+.stFormSubmitButton button:hover {
+  transform: translateY(-1px);
+}
+
+button[kind="primary"] {
+  background-color: var(--primary);
+  border-color: var(--primary);
+  color: white;
+}
+
+button[kind="primary"]:hover {
+  background-color: var(--primary-dark);
+  border-color: var(--primary-dark);
+  color: white;
+}
+
+button[kind="secondary"] {
+  background-color: white;
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+/* ==========================================
+   METRIC CARDS
+========================================== */
+
+div[data-testid="stMetric"] {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  padding: 23px;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+div[data-testid="stMetricValue"] {
+  color: var(--primary);
+  font-size: 34px;
+  font-weight: 700;
+}
+
+div[data-testid="stMetricLabel"] {
+  color: var(--muted);
+}
+
+/* ==========================================
+   FORMS
+========================================== */
+
+div[data-testid="stForm"] {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 25px;
+  box-shadow: var(--shadow);
+}
+
+div[data-baseweb="input"] {
+  border-radius: 11px;
+}
+
+div[data-baseweb="select"] > div {
+  border-radius: 11px;
+}
+
+textarea {
+  border-radius: 11px;
+}
+
+/* ==========================================
+   TABS
+========================================== */
+
+button[data-baseweb="tab"] {
+  font-weight: 600;
+  font-size: 15px;
+  padding: 12px 16px;
+}
+
+button[data-baseweb="tab"][aria-selected="true"] {
+  color: var(--primary);
+}
+
+/* ==========================================
+   TABLES
+========================================== */
+
+div[data-testid="stDataFrame"] {
+  border-radius: 15px;
+  overflow: hidden;
+}
+
+/* ==========================================
+   REUSABLE PAGE HEADER
+========================================== */
+
+.page-header {
+  margin-bottom: 28px;
+}
+
+.page-title {
+  font-size: 32px;
+  font-weight: 750;
+  color: var(--text);
+  letter-spacing: -0.8px;
+}
+
+.page-description {
+  font-size: 15px;
+  color: var(--muted);
+  margin-top: 6px;
+}
+
+/* ==========================================
+   WELCOME BANNER
+========================================== */
+
+.welcome-banner {
+  background:
+    radial-gradient(
+      circle at 95% 110%,
+      rgba(255, 255, 255, 0.08) 0%,
+      rgba(255, 255, 255, 0.08) 22%,
+      transparent 22.5%
+    ),
+    linear-gradient(120deg, #103f34, #206c55);
+
+  border-radius: 23px;
+  padding: 35px;
+  margin-bottom: 25px;
+  color: white;
+}
+
+.welcome-banner h1 {
+  color: white;
+  font-size: 32px;
+  margin-bottom: 8px;
+}
+
+.welcome-banner p {
+  color: #d4e9de;
+  font-size: 16px;
+  margin-bottom: 5px;
+}
+
+.welcome-date {
+  color: #e8d4a7;
+  font-weight: 600;
+  margin-top: 18px;
+  font-size: 14px;
+}
+
+/* ==========================================
+   LOGIN SCREEN
+========================================== */
+
+.login-brand {
+  text-align: center;
+  padding: 10px 0 24px 0;
+}
+
+.login-logo {
+  width: 76px;
+  height: 76px;
+  border-radius: 24px;
+  background: #e5f1e9;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-size: 40px;
+  margin: 0 auto 20px auto;
+}
+
+.login-title {
+  font-size: 35px;
+  font-weight: 750;
+  letter-spacing: -1px;
+  color: var(--primary-dark);
+  margin-bottom: 7px;
+}
+
+.login-subtitle {
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.login-heading {
+  text-align: center;
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 15px;
+  margin-bottom: 6px;
+}
+
+.login-description {
+  text-align: center;
+  font-size: 14px;
+  color: var(--muted);
+  margin-bottom: 22px;
+}
+
+.login-verse {
+  padding: 27px;
+  background: linear-gradient(125deg, #123f34, #21634f);
+  border-radius: 18px;
+  color: #f5faf7;
+  font-size: 17px;
+  font-family: Georgia, serif;
+  font-style: italic;
+  text-align: center;
+  line-height: 1.8;
+  margin: 10px 0 20px 0;
+}
+
+.login-verse-reference {
+  font-family: sans-serif;
+  color: #e6d2a4;
+  font-size: 13px;
+  font-weight: 600;
+  font-style: normal;
+  letter-spacing: 0.5px;
+  margin-top: 16px;
+}
+
+.login-security {
+  text-align: center;
+  margin-top: 15px;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+
+.login-footer {
+  text-align: center;
+  margin-top: 24px;
+  font-size: 12px;
+  color: #83958b;
+}
+
+.st-key-login_card {
+  background: white;
+  border-radius: 24px;
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 45px rgba(24, 65, 50, 0.07);
+  padding: 30px;
+}
+
+.st-key-google_login button {
+  min-height: 52px;
+  font-size: 16px;
+  border-radius: 12px;
+}
+
+/* ==========================================
+   MOBILE RESPONSIVENESS
+========================================== */
+
+@media screen and (max-width: 768px) {
+  .block-container {
+    padding-left: 1rem;
+    padding-right: 1rem;
+    padding-top: 3rem;
+  }
+
+  .login-title {
+    font-size: 29px;
+  }
+
+  .login-logo {
+    width: 65px;
+    height: 65px;
+    font-size: 34px;
+  }
+
+  .st-key-login_card {
+    padding: 20px;
+  }
+
+  .login-verse {
+    padding: 20px;
+    font-size: 16px;
+  }
+
+  .welcome-banner {
+    padding: 24px;
+  }
+
+  .welcome-banner h1 {
+    font-size: 26px;
+  }
+
+  .page-title {
+    font-size: 26px;
+  }
+
+  div[data-testid="stMetric"] {
+    padding: 17px;
+  }
+
+  div[data-testid="stMetricValue"] {
+    font-size: 29px;
+  }
+
+  div[data-testid="stForm"] {
+    padding: 18px;
+  }
+}
+
+/* ==========================================
+   UX IMPROVEMENTS
+   Paste at the END of styles.css
+========================================== */
+
+/* Form and link buttons now match normal buttons */
+.stLinkButton a {
+  min-height: 45px;
+  border-radius: 11px;
+  font-weight: 600;
+}
+
+button[kind="primaryFormSubmit"] {
+  background-color: var(--primary);
+  border-color: var(--primary);
+  color: white;
+}
+
+button[kind="primaryFormSubmit"]:hover {
+  background-color: var(--primary-dark);
+  border-color: var(--primary-dark);
+  color: white;
+}
+
+button[kind="secondary"]:hover {
+  background-color: var(--primary-light);
+  border-color: var(--primary);
+}
+
+button:disabled {
+  transform: none !important;
+}
+
+/* Clear keyboard focus */
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+
+div[data-testid="stExpander"] details {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: var(--radius);
+}
+
+h3 {
+  font-size: 1.25rem;
+}
+
+/* Easier to tap in the sidebar */
+section[data-testid="stSidebar"] .stButton button {
+  justify-content: flex-start;
+  min-height: 46px;
+}
+
+@media screen and (max-width: 768px) {
+  .block-container {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+
+  /* 16px stops iPhones zooming in when a field is tapped */
+  input,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  .stButton button,
+  .stFormSubmitButton button,
+  .stLinkButton a {
+    min-height: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stButton button,
+  .stFormSubmitButton button {
+    transition: none;
+  }
+}
+
+/* Prevent page headings from being hidden on smaller screens */
+/* Top spacing with sidebar open or collapsed */
+[data-testid="stMainBlockContainer"],
+.block-container {
+  padding-top: calc(5.5rem + env(safe-area-inset-top, 0px)) !important;
+}
