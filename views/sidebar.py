@@ -74,16 +74,19 @@ linear-gradient(120deg,#103f35,#216950);color:white}
 [data-testid="stSidebar"] .st-key-lgMenu .stButton button > div{justify-content:flex-start!important;width:100%;gap:11px}
 [data-testid="stSidebar"] .st-key-lgMenu .stButton button p{color:inherit!important;font:550 14px/1.4 system-ui!important;text-align:left}
 
-/* Each icon sits in its own small tile */
+/* Keep long labels from squeezing the circular icon */
 [data-testid="stSidebar"] .st-key-lgMenu .stButton button [data-testid="stIconMaterial"]{
- display:grid;place-items:center;width:32px;height:32px;border-radius:10px;
+ display:inline-grid!important;place-items:center;box-sizing:border-box!important;
+ flex:0 0 32px!important;width:32px!important;height:32px!important;
+ min-width:32px!important;max-width:32px!important;min-height:32px!important;max-height:32px!important;
+ padding:0!important;aspect-ratio:1;border-radius:50%!important;line-height:1!important;
  background:#e4eee6;color:#185c4a;font-size:19px}
 
 [data-testid="stSidebar"] .st-key-lgMenu .stButton button:hover{background:#e6efe8!important}
 [data-testid="stSidebar"] .st-key-lgMenu .stButton button:hover [data-testid="stIconMaterial"]{background:#fff}
 [data-testid="stSidebar"] .st-key-lgMenu .stButton button:focus-visible{outline:2px solid #ba852f!important;outline-offset:1px}
 
-/* Current page: white card, bold label, filled icon tile */
+/* Current page: white card, bold label, filled circle */
 [data-testid="stSidebar"] .st-key-lgMenu [class*="st-key-nav_"] button:disabled{
  background:#fff!important;color:#103f34!important;opacity:1!important;cursor:default!important;
  border-color:#d3e3d8!important;box-shadow:0 4px 14px #103f3414!important}
@@ -95,6 +98,27 @@ linear-gradient(120deg,#103f35,#216950);color:white}
 [data-testid="stSidebar"] .st-key-lgMenu .st-key-logout_application button{color:#93483b!important}
 [data-testid="stSidebar"] .st-key-lgMenu .st-key-logout_application [data-testid="stIconMaterial"]{background:#f7e8e4;color:#93483b}
 .lg-location{color:#577568;text-align:center;font:12px system-ui;padding:14px 0;margin-top:10px;border-top:1px solid #d9e5db}
+
+[data-testid="stSidebar"] .st-key-lgMenu button span:has(> [data-testid="stIconMaterial"]){flex:0 0 32px!important;width:32px!important;height:32px!important;display:grid!important;place-items:center}
+[data-testid="stSidebar"] .st-key-lgMenu button span[data-has-shortcut]{gap:10px!important;min-width:0!important}
+.st-key-lgMenu .lg-person span{box-sizing:border-box;flex:0 0 39px;aspect-ratio:1;padding:0}
+.st-key-lgMenu .lg-person>div{min-width:0}
+.st-key-lgMenu .stButton button [data-testid="stMarkdownContainer"]{min-width:0;white-space:normal}
+.st-key-lgMenu .stButton button p{overflow-wrap:anywhere;white-space:normal}
+@media (max-width:768px), (max-width:960px) and (pointer:coarse) and (orientation:landscape){
+ section[data-testid="stSidebar"]:not([data-collapsed="true"]):not([aria-expanded="false"]):has(.lg-brand){
+   width:75vw!important;min-width:75vw!important;max-width:75vw!important;
+   flex:0 0 75vw!important;box-sizing:border-box!important;
+   box-shadow:8px 0 28px #143c311a}
+ section[data-testid="stSidebar"]:not([data-collapsed="true"]):not([aria-expanded="false"]):has(.lg-brand) [data-testid="stSidebarContent"]{
+   width:100%!important;max-width:100%!important;min-width:0!important;box-sizing:border-box;padding-inline:0!important}
+ [data-testid="stSidebar"]:has(.lg-brand) [data-testid="stSidebarUserContent"]{
+   padding:0 12px calc(12px + env(safe-area-inset-bottom,0px))!important}
+ .lg-brand{padding:14px}
+ .lg-person{margin-top:9px;padding:9px 10px}
+ .lg-section{margin-top:12px}
+ [data-testid="stSidebar"] .st-key-lgMenu .stButton button > div{gap:8px}
+}
 </style>"""
 
 ICONS = dict(dashboard="space_dashboard", schedule="calendar_month", roster="assignment",
