@@ -58,3 +58,4 @@ configure_oauth.py
 create_admin.py
 setup_db.py
 setupdb.py
+reset_database.py

@@ -9,7 +9,6 @@ from modules.authentication import require_permission
 from modules.database import get_database
 from modules.schedule import today
 from views.meeting_schedule import CSS, fmt
-from views.sidebar import navigate
 from views import worship, reflections
 from modules import worship as songs, reflections as guides
 
@@ -22,31 +21,45 @@ STYLE = CSS + """
 .lg-date{font-size:clamp(22px,3vw,32px);font-weight:700;line-height:1.3;margin:10px 0 4px}
 .lg-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:18px}
 .lg-grid div{background:#ffffff17;border-radius:12px;padding:10px 14px}
-.lg-grid b{display:block;font-size:17px;overflow-wrap:anywhere}
+.lg-grid b{display:block;font-size:17px;line-height:1.5;overflow-wrap:anywhere}
 .lg-grid span{font-size:13px;color:#c7e6d7}
 .lg-row{display:grid;grid-template-columns:80px 1fr;gap:12px;padding:12px 0;
  border-bottom:1px solid #e1ebe4;color:#164b3c;overflow-wrap:anywhere}
 .lg-row small{display:block;color:#597367}
 .lg-pill{display:inline-block;background:#e4f0e9;color:#103f34;border-radius:20px;
  padding:4px 12px;margin:0 6px 6px 0;font-weight:650;font-size:14px}
-.sc-stats{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:8px!important}
+.sc-stats{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important}
 .sc-stat{min-width:0;text-align:center}
 [class*="st-key-lgReply"],.st-key-lgMine,.st-key-lgNext,.st-key-lgSong,.st-key-lgGuide{
  background:#fff;border-radius:18px}
 [class*="st-key-lgReply"] [data-testid="stHorizontalBlock"]{flex-wrap:nowrap;gap:8px}
 [class*="st-key-lgReply"] [data-testid="stColumn"]{min-width:0;width:50%}
-.st-key-lgQuick{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}
-.st-key-lgQuick>div,.st-key-lgQuick button{width:100%!important}
+.lg-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.lg-tabs a{display:block;text-align:center;padding:11px 8px;border-radius:12px;
+ background:#e4f0e9;color:#103f34!important;font-weight:700;text-decoration:none!important}
+.lg-tabs a:hover{background:#d3e7dc}
+.lg-tabs a:focus-visible{outline:3px solid #357864;outline-offset:2px}
+#weekly-worship,#discussion{scroll-margin-top:72px}
+[data-testid="stMain"]{scroll-behavior:smooth}
 .st-key-homeSaving button::before{content:"";width:14px;height:14px;border:2px solid currentColor;
  border-right-color:transparent;border-radius:50%;margin-right:8px;animation:homeSpin .7s linear infinite}
 @keyframes homeSpin{to{transform:rotate(360deg)}}
 @media(max-width:620px){.lg-hero{padding:17px}.lg-grid{grid-template-columns:1fr;gap:6px}
 .lg-grid div{display:grid;grid-template-columns:72px 1fr;align-items:center;padding:8px 12px}
 .sc-stat{padding:10px 2px!important;font-size:12px!important}}
-@media(prefers-reduced-motion:reduce){.st-key-homeSaving button::before{animation:none}}
+@media(prefers-reduced-motion:reduce){.st-key-homeSaving button::before{animation:none}
+[data-testid="stMain"]{scroll-behavior:auto}}
 </style>"""
 
 ANSWERS = (("I'm coming", ":material/check_circle:"), ("I'm not coming", ":material/cancel:"))
+
+# In-page links: they scroll down the dashboard instead of changing page.
+TABS = ('<nav class="lg-tabs" aria-label="Jump to">'
+        '<a href="#weekly-worship">🎵 Worship</a>'
+        '<a href="#discussion">📖 Discussion</a></nav>')
+
+ROLE_TEXT = {"Lead": "You’re leading", "Co-lead": "You’re co-leading",
+             "Host": "You’re hosting", "Bring food": "You’re bringing food"}
 
 
 def cue(width):
@@ -71,50 +84,29 @@ def skeleton(slot, loading=True):
                         st.html('<div style="line-height:1.6"><strong>Your reply · </strong>'+cue(16)+'</div>')
                         for col, (label, icon) in zip(st.columns(2), ANSWERS):
                             col.button(label, icon=icon, disabled=True, width="stretch", key="loading_"+label)
-        st.session_state.pop("dashboard_meeting", None)
-        with st.container(key="lgQuick"):
-            st.button("Household replies", icon=":material/groups:", on_click=open_attendance, width="stretch")
-            st.button("Roster", icon=":material/assignment_ind:", on_click=navigate, args=("roster",),
-                      width="stretch", key="quick_roster")
-            st.button("Schedule", icon=":material/calendar_month:", on_click=navigate, args=("schedule",),
-                      width="stretch", key="quick_schedule")
-            st.button("Worship", icon=":material/music_note:", on_click=worship.go,
-                      width="stretch", key="quick_worship")
-            st.button("Discussion", icon=":material/menu_book:", on_click=reflections.go,
-                      width="stretch", key="quick_guide")
-        for col, key, card, title, subtitle, button, route in zip(
+        st.html(TABS)
+        for col, key, card, title in zip(
             st.columns(2), ("mine", "next"), ("lgMine", "lgNext"),
-            ("Your responsibilities", "After this meeting"),
-            ("Your leadership and your household’s hosting and food duties",
-             "The next four scheduled gatherings"),
-            ("View roster", "View schedule"), ("roster", "schedule")
+            ("Your turn", "Coming up"),
         ):
             with col.container(border=True, key=card):
                 st.subheader(title)
-                st.caption(subtitle)
                 with st.container(height=300, border=False):
                     fields[key] = st.empty()
                     if loading:
                         fields[key].html("".join(
                             f'<div class="lg-row"><div>{cue(60)}</div><div>{cue(w)}</div></div>'
                             for w in (75,55,68)))
-                st.button(button, on_click=navigate, args=(route,), width="stretch")
         with st.container(border=True, key="lgSong"):
-            st.subheader("Weekly worship")
+            st.subheader("Weekly worship", anchor="weekly-worship")
             fields["song"] = st.empty()
             if loading:
                 fields["song"].html(cue(42))
-            st.button("Open weekly worship", on_click=worship.go, width="stretch")
         with st.container(border=True, key="lgGuide"):
-            st.subheader("Questions & reflections")
+            st.subheader("Questions & reflections", anchor="discussion")
             fields["guide"] = st.empty()
             if loading:
                 fields["guide"].html(cue(45))
-            st.button("Open discussion guide", on_click=reflections.go, width="stretch")
-        with st.expander("My household and group totals"):
-            fields["home"] = st.empty()
-            if loading:
-                fields["home"].html(cue(42))
     return fields
 
 
@@ -132,12 +124,13 @@ def duties(m, uid, hid):
 
 
 def names(data, m):
+    """Return host, leaders and a list of food households (all escaped)."""
     def labels(table, field, keys):
         values = [data[table].get(m[k], {}).get(field) or "To confirm"
                   for k in keys if m.get(k)]
-        return escape(" & ".join(values) or "To confirm")
-    return (labels("homes","display_name",["host_household_id"]),
-            labels("people","first_name",["leader_user_id","co_leader_user_id"]),
+        return [escape(v) for v in values] or ["To confirm"]
+    return (labels("homes","display_name",["host_household_id"])[0],
+            " & ".join(labels("people","first_name",["leader_user_id","co_leader_user_id"])),
             labels("homes","display_name",["food_household_id","second_food_household_id"]))
 
 
@@ -160,7 +153,8 @@ def overview(data=None, user=None, items=None, saturday=None):
                 label = "THIS SATURDAY"
             day_text = day.strftime("%A, %d %B %Y")
             clock = fmt(m["meeting_time"])
-            values = names(data, m)
+            host, lead, food = names(data, m)
+            values = [host, lead, "<br>".join(food)]  # one household per line
         else:
             day_text, clock = "No upcoming meetings", "Check back later"
             values = ["—"] * 3
@@ -174,19 +168,13 @@ def overview(data=None, user=None, items=None, saturday=None):
 
 def counts(data=None, mid=None):
     if data is None:
-        numbers = [cue(35)] * 4
+        numbers = [cue(35)] * 2
     else:
-        yes, adults, kids, _, pending = totals(data,mid)
-        numbers = (yes, adults, kids, pending)
+        yes, _, _, _, pending = totals(data,mid)
+        numbers = (yes, pending)
     stats = "".join(f'<div class="sc-stat">{title}<b>{n}</b></div>'
-                    for title,n in zip(("Coming","Adults","Children","Pending"),numbers))
+                    for title,n in zip(("Coming","Pending"),numbers))
     return '<div class="sc-stats">'+stats+'</div>'
-
-
-def open_attendance():
-    if st.session_state.get("dashboard_meeting"):
-        st.session_state.attendance_date = st.session_state.dashboard_meeting
-    navigate("attendance")
 
 
 @st.fragment
@@ -235,13 +223,14 @@ def plans(data,user,items,saturday):
         stamp = f'<div><b>{day:%d %b}</b><small>{when}</small></div>'
         roles = duties(m,uid,hid)
         if roles:
-            pills = "".join(f'<span class="lg-pill">{role}</span>' for role in roles)
+            pills = "".join(f'<span class="lg-pill">{ROLE_TEXT[role]}</span>' for role in roles)
             mine.append(f'<div class="lg-row">{stamp}<div>{pills}</div></div>')
         if mid != items[0][0] and len(upcoming)<4:
             host, lead, food = names(data,m)
+            food_lines = "".join(f'<small>Food · {home}</small>' for home in food)
             upcoming.append(f'<div class="lg-row">{stamp}<div><b>{host} · {fmt(m["meeting_time"])}</b>'
-                            f'<small>Leading · {lead}<br>Food · {food}</small></div></div>')
-    return ("".join(mine) or "No upcoming duties assigned.",
+                            f'<small>Leading · {lead}</small>{food_lines}</div></div>')
+    return ("".join(mine) or "Nothing for you to do yet.",
             "".join(upcoming) or "No later meetings scheduled.")
 
 
@@ -321,19 +310,9 @@ def render(user, slot, fields=None):
     fields["top"].html(top)
     fields["mine"].html(mine)
     fields["next"].html(upcoming)
-    with fields["home"].container():
-        hid = data["people"][user["user_id"]]["household_id"]
-        if hid:
-            st.text(", ".join(p["first_name"] for p in data["people"].values()
-                              if p["household_id"]==hid))
-        homes = [h for h in data["homes"].values() if h["is_active"]]
-        st.caption(f'{len(data["people"])} members · {len(homes)} households · '
-                   f'{sum(bool(h["can_host"]) for h in homes)} volunteer hosts')
     with fields["attendance"].container():
         if items:
-            mid = items[0][0]
-            reply(data, user, mid)
-            st.session_state.dashboard_meeting = mid
+            reply(data, user, items[0][0])
         else:
             st.caption("Attendance will open when a meeting is scheduled.")
     mid = items[0][0] if items else None
