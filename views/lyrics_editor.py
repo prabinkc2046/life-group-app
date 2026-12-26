@@ -3,7 +3,7 @@ import streamlit as st
 
 from modules import page_cache
 from modules.authentication import require_permission, has_permission
-from modules.lyrics_format import format_for_save
+from modules.lyrics_format import editable_text, prepare_update
 from modules.worship import publish
 
 
@@ -68,9 +68,13 @@ def edit_song(user, meeting, previous, meeting_label):
             artist = st.text_input("Artist or source", song.get("artist", ""), max_chars=180)
             link = st.text_input("Practice link", song.get("link", ""),
                                  placeholder="https://…", max_chars=2048)
-            lyrics = st.text_area("Lyrics", song.get("lyrics", ""), height=200,
+            lyrics = st.text_area("Lyrics", editable_text(song.get("lyrics") or ""), height=200,
                 placeholder="Verse 1\n…\n\nChorus\n…",
                 help="Paste lyrics you have permission to share. Sections are formatted automatically on save.")
+            reformat = False
+            if song.get("lyrics"):
+                reformat = st.checkbox("Clean and format again with AI",
+                    help="Use this to clean an existing song without editing its words.")
             error = st.empty()
             message = st.session_state.pop(key + "_error", None)
             if message:
@@ -87,7 +91,7 @@ def edit_song(user, meeting, previous, meeting_label):
             return
         try:
             original = song.get("lyrics", "")
-            formatted = original if lyrics == original else format_for_save(lyrics)
+            formatted = prepare_update(original or "", lyrics, reformat=reformat)
             publish(user, meeting, previous, title, artist, link, formatted, False)
         except (PermissionError, ValueError) as exc:
             st.session_state[key + "_error"] = str(exc)

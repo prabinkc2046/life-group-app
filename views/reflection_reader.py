@@ -1,6 +1,6 @@
 """Published guide only. No database or AI calls."""
 from html import escape
-from modules.reflection_format import read_guide
+from modules.reflection_format import read_blocks
 
 import streamlit as st
 from modules.reflections import content
@@ -59,31 +59,37 @@ padding:clamp(15px,2vw,24px);color:#4d422f}
   .st-key-lgGuide .rf-small .rf-answer{padding:12px;margin-top:12px}
   .st-key-lgGuide .rf-small .rf-note{padding:14px 12px}
 }
+.rf-body+.rf-body{margin-top:20px}
+.rf-note+.rf-row{margin-top:10px}
 </style>"""
 
+def _block(item):
+    kind = item.get("kind")
+    label = escape(str(item.get("label") or ""))
+    text = escape(str(item.get("text") or ""))
+    answer = escape(str(item.get("answer") or ""))
+    badge = ""
+    if kind == "question" and label and len(label) <= 4:
+        badge = f'<span class="rf-num">{label}</span>'
+        label = ""
+    title = f'<div class="rf-heading">{label}</div>' if label else ""
+    style = "rf-question" if kind == "question" else "rf-heading" if kind == "heading" else "rf-intro"
+    reply = f'<div class="rf-answer"><strong>Answer</strong>{answer}</div>' if answer else ""
+    inside = f'<div class="rf-copy">{title}<div class="{style}">{text}</div>{reply}</div>'
+    if kind == "note":
+        return f'<section class="rf-note">{inside}</section>'
+    return f'<div class="rf-row">{badge}{inside}</div>'
+
+
 def body(questions, reflections, compact, large):
-    doc = read_guide(questions, reflections)
-    html = []
-    if doc["items"]:
-        rows = []
-        for item in doc["items"]:
-            number = item["number"]
-            badge = f'<span class="rf-num">{escape(number)}</span>' if number else ""
-            answer = ""
-            if item["answer"]:
-                answer = ('<div class="rf-answer"><strong>Answer</strong>'
-                          + escape(item["answer"]) + '</div>')
-            style = 'rf-question' if number else 'rf-intro'
-            rows.append(f'<div class="rf-row">{badge}<div class="rf-copy">'
-                        f'<div class="{style}">{escape(item["question"])}</div>{answer}</div></div>')
-        html.append('<section class="rf-body"><div class="rf-heading">Discussion questions</div>'
-                    + "".join(rows) + "</section>")
-    reflections = doc["reflection"]
-    if reflections:
-        html.append('<section class="rf-note"><div class="rf-heading">Reflection</div>'
-                    f'<div class="rf-copy">{escape(reflections)}</div></section>')
     classes = "rf" + (" rf-small" if compact else "") + (" rf-big" if large else "")
-    return f'<div class="{classes}">{"".join(html)}</div>'
+    sections = []
+    for title, cell in (("Discussion questions", questions), ("Reflection", reflections)):
+        blocks = read_blocks(cell)
+        if blocks:
+            rows = "".join(_block(item) for item in blocks)
+            sections.append(f'<section class="rf-body"><div class="rf-heading">{title}</div>{rows}</section>')
+    return f'<div class="{classes}">{"".join(sections)}</div>'
 
 
 @st.fragment

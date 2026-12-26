@@ -2,26 +2,25 @@
 from uuid import uuid4
 import streamlit as st
 from modules import page_cache
-from modules.reflection_format import format_for_publish
+from modules.reflection_format import editable_text, format_for_publish
 from modules.reflections import content, can_edit, save
 
 STYLE = """
 <style>
 .st-key-rfEdit button,.st-key-rfDelete button{width:fit-content!important;box-shadow:none!important;
-border:0!important;padding:6px 11px!important;border-radius:10px!important;background:#e7f2eb!important;color:#195843!important}
-.st-key-rfDelete button{background:transparent!important;color:#a23a32!important}
+border:0!important;padding:6px 11px!important;border-radius:10px!important;background:transparent!important;color:#195843!important}
+.st-key-rfEdit button:hover{background:#e7f2eb!important}
+.st-key-rfDelete button{color:#a23a32!important}
 .st-key-rfDelete button:hover{background:#fce9e6!important}
-.st-key-rfEdit button:hover{background:#d4e9de!important}
 .st-key-rfEdit button p,.st-key-rfDelete button p{color:inherit!important;font-size:14px!important}
-[role="dialog"]:has(.st-key-rfForm){max-height:94dvh;overflow-y:auto;max-width:min(42rem,calc(100vw - 16px))}
-.st-key-rfForm [data-testid="stForm"]{padding:clamp(10px,2vw,18px)!important;box-shadow:none!important}
-.st-key-rfForm [data-testid="stVerticalBlock"]{gap:.6rem}
-.st-key-rfForm textarea{font:16px/1.5 system-ui!important}
+[role="dialog"]:has(.st-key-rfForm){max-height:94dvh;overflow-y:auto;max-width:min(40rem,calc(100vw - 16px))}
+.st-key-rfForm [data-testid="stForm"]{border:0!important;padding:0!important;box-shadow:none!important}
+.st-key-rfForm [data-testid="stVerticalBlock"]{gap:.7rem}
+.st-key-rfForm input,.st-key-rfForm textarea{font:16px/1.55 system-ui!important}
+.st-key-rfForm input::placeholder,.st-key-rfForm textarea::placeholder{color:#76847d!important;opacity:1}
 @media(max-width:580px){
-.st-key-rfForm input{font-size:16px!important}
-.st-key-rfForm textarea{max-height:19dvh}
-.st-key-rfForm button{min-height:42px!important;padding-inline:8px!important}
-.st-key-rfForm button p{font-size:14px!important}}
+.st-key-rfForm textarea{max-height:28dvh}
+.st-key-rfForm button{min-height:44px!important}}
 </style>"""
 
 
@@ -35,7 +34,7 @@ def actions(user, meeting, previous, label):
     with st.container(horizontal=True, gap="small", width="content"):
         if st.button(title, key="rfEdit", width="content",
                      icon=":material/edit_note:" if existing or draft else ":material/add:"):
-            st.dialog(title, dismissible=False)(_edit)(user, meeting, previous, label, uuid4().hex)
+            st.dialog("Bible study", dismissible=False)(_edit)(user, meeting, previous, label, uuid4().hex)
         if (existing or draft) and st.button("Remove", key="rfDelete", width="content",
                                              icon=":material/delete_outline:"):
             _remove(user, meeting, previous, label)
@@ -45,11 +44,16 @@ def _write(user, meeting, previous, values, action):
     try:
         if not can_edit(user, meeting):
             raise PermissionError("You cannot edit this meeting.")
+        if action == "draft" and not any(value.strip() for value in values):
+            return "Add something before saving a draft."
         if action == "publish":
             topic, passage, questions, reflections = values
-            if (questions, reflections) != content(previous or {})[2:]:
-                questions, reflections = format_for_publish(questions, reflections)
-                values = topic, passage, questions, reflections
+            if not questions.strip() and not reflections.strip():
+                return "Add a question or reflection to publish."
+            previous_text = content(previous or {})[2:]
+            questions, reflections = format_for_publish(
+                questions, reflections, previous_text)
+            values = topic, passage, questions, reflections
         save(user, meeting, previous, values, action)
     except (ValueError, PermissionError) as exc:
         return str(exc)
@@ -66,7 +70,8 @@ def _edit(user, meeting, previous, label, key):
         st.rerun()
     state = st.session_state
     draft = content(previous or {}, draft=True)
-    initial = draft if any(draft) else content(previous or {})
+    public = content(previous or {})
+    initial = draft if any(draft) else (*public[:2], editable_text(public[2]), editable_text(public[3]))
     action = state.pop(key + "_action", None)
     busy = bool(action)
 
@@ -75,14 +80,20 @@ def _edit(user, meeting, previous, label, key):
 
     with st.container(key="rfForm"):
         st.caption(label)
+        if any(draft) and any(public):
+            st.caption("Editing a draft. Members still see the published guide.")
         with st.form(key, border=False, enter_to_submit=False):
-            topic = st.text_input("Topic", initial[0], max_chars=200, placeholder="Optional")
-            passage = st.text_input("Bible passage", initial[1], max_chars=400, placeholder="Optional")
-            questions = st.text_area("Questions and optional answers", initial[2], height=158,
-                                     placeholder="Q: What stands out to you?\nAnswer: Optional response\n\nQ: What could you do this week?")
-            reflections = st.text_area("Reflection", initial[3], height=112,
-                                       placeholder="What can we put into practice this week?")
-            st.caption("Drafts are shared with admins, editors and meeting leaders. Publish to share with members.")
+            topic = st.text_input("Topic", initial[0], max_chars=200,
+                                    placeholder="Topic (optional)", label_visibility="collapsed")
+            passage = st.text_input("Bible passage", initial[1], max_chars=400,
+                                       placeholder="Bible passage (optional)", label_visibility="collapsed")
+            questions = st.text_area("Bible study", initial[2], height=240,
+                                     placeholder="Paste your Bible study questions here…",
+                                     label_visibility="collapsed")
+            reflections = st.text_area("Reflection", initial[3], height=100,
+                                       placeholder="Reflection or weekly challenge (optional)",
+                                       label_visibility="collapsed")
+            st.caption("Drafts are shared with leaders and editors. Published guides are visible to the group.")
             error = st.empty()
             if key + "_error" in state:
                 error.error(state.pop(key + "_error"))

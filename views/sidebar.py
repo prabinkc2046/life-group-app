@@ -4,47 +4,70 @@ import streamlit as st
 from modules.authentication import sign_out_button, has_permission
 from modules.page_cache import clear
 
-# Keep one capture listener across reruns. A new run starts a lock and a
-# matching completion releases it, including when the page raises an error.
-_guard = st.components.v2.component("lifegroup.sidebar_guard", html="<span></span>", js="""
+import sys
+from uuid import uuid4
+
+
+_guard = st.components.v2.component("lifegroup.mobile_menu", html="<span></span>", js="""
 export default function({parentElement, data}) {
-    const app = parentElement.closest('[data-testid="stApp"]');
-    if (!app) return;
-    if (!app.lgGuard) {
-        const guard = app.lgGuard = {pending:false, run:0, finished:0};
-        app.addEventListener('click', event => {
+    const doc = parentElement.ownerDocument;
+    const app = parentElement.closest('[data-testid="stApp"]') || doc.querySelector('[data-testid="stApp"]');
+    if (!app || !data) return;
+    let g = app.lgMobileMenu;
+    if (!g || g.session !== data.session) {
+        g?.controller.abort();
+        g?.release();
+        g = app.lgMobileMenu = {
+            session:data.session, controller:new AbortController(), run:0, finished:0,
+            release() {
+                clearTimeout(this.timer);
+                this.button?.removeAttribute("data-lg-wait");
+                this.button = null;
+            }
+        };
+        app.addEventListener("click", event => {
             const button = event.target.closest('[data-testid="stSidebar"] [class*="st-key-nav_"] button');
             if (!button || button.disabled) return;
-            if (guard.pending || guard.finished < guard.run) {
+            if (g.button) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 return;
             }
-            guard.pending = true;
-            // Recover from a lost click before a run has been acknowledged.
-            clearTimeout(guard.timer);
-            guard.timer = setTimeout(() => {guard.pending=false}, 30000);
-        }, true);
+            g.button = button;
+            g.start = g.run;
+            button.setAttribute("data-lg-wait","true");
+            g.timer = setTimeout(() => g.release(), 8000);
+        }, {capture:true, signal:g.controller.signal});
     }
-    const guard = app.lgGuard;
-    if (data.run > guard.run) {
-        guard.run = data.run;
-        guard.pending = false;
-        clearTimeout(guard.timer);
-    }
-    if (data.done) guard.finished = Math.max(guard.finished, data.run);
+    if (data.run < g.run) return;
+    g.run = data.run;
+    if (!data.done || data.run <= g.finished) return;
+    g.finished = data.run;
+    if (g.button && data.run > g.start) g.release();
+    if (!data.close) return;
+    requestAnimationFrame(() => {
+        if (g.run !== data.run || g.button || app.lgMobileMenu !== g) return;
+        if (!window.matchMedia("(max-width:768px), (max-width:960px) and (pointer:coarse) and (orientation:landscape)").matches) return;
+        const side = app.querySelector('[data-testid="stSidebar"]');
+        if (!side || side.matches('[data-collapsed="true"],[aria-expanded="false"]')) return;
+        const control = side.querySelector('[data-testid="stSidebarCollapseButton"]');
+        const close = control?.closest("button") || control?.querySelector("button")
+            || side.querySelector('button[aria-label*="collapse sidebar" i],button[aria-label*="close sidebar" i]');
+        if (close && close.getClientRects().length) close.click();
+    });
 }
 """, isolate_styles=False)
 
 
 def navigation_complete():
-    # Sign-out clears session state, so there may be no active navigation.
-    run = st.session_state.get("_lg_nav_run")
-    if run is None:
+    state = st.session_state
+    pending = state.pop("_lg_rendering_menu", None)
+    if not pending:
         return
+    close = sys.exc_info()[0] is None and pending["target"] == state.get("current_page", "dashboard")
     with st.sidebar:
-        _guard(key="lgNavigationEnd", height=1,
-               data={"run": run, "done": True})
+        _guard(key="lgNavigationEnd", height=1, data={**pending, "done": True, "close": close})
+
 
 STYLE = """
 <style>
@@ -119,11 +142,42 @@ linear-gradient(120deg,#103f35,#216950);color:white}
  .lg-section{margin-top:12px}
  [data-testid="stSidebar"] .st-key-lgMenu .stButton button > div{gap:8px}
 }
+
+[data-testid="stSidebar"] [class*="st-key-nav_"] button {
+    touch-action:manipulation; position:relative;
+}
+button[data-lg-wait="true"]::after {
+    content:""; position:absolute; right:12px; width:14px; height:14px;
+    border:2px solid currentColor; border-right-color:transparent;
+    border-radius:50%; animation:lgWait .7s linear infinite; pointer-events:none;
+}
+@keyframes lgWait {to {transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){button[data-lg-wait="true"]::after{animation:none}}
+:is(button[data-testid="stExpandSidebarButton"],[data-testid="stExpandSidebarButton"] button,
+    [data-testid="stSidebarCollapsedControl"] button,[data-testid="collapsedControl"] button) {
+    position:relative; width:44px!important; height:44px!important;
+    border-radius:50%!important; background:#edf6f1!important; touch-action:manipulation;
+}
+:is(button[data-testid="stExpandSidebarButton"],[data-testid="stExpandSidebarButton"] button,
+    [data-testid="stSidebarCollapsedControl"] button,[data-testid="collapsedControl"] button) > * {
+    opacity:0!important;
+}
+:is(button[data-testid="stExpandSidebarButton"],[data-testid="stExpandSidebarButton"] button,
+    [data-testid="stSidebarCollapsedControl"] button,[data-testid="collapsedControl"] button)::after {
+    content:""; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    width:20px; height:2px; background:#185c4a; border-radius:2px;
+    box-shadow:0 -6px #185c4a,0 6px #185c4a; pointer-events:none;
+}
 </style>"""
 
 ICONS = dict(dashboard="space_dashboard", schedule="calendar_month", roster="assignment",
              attendance="how_to_reg", worship="music_note", reflections="menu_book",
              requests="person_add", households="diversity_3")
+
+
+def _menu_click(page):
+    st.session_state["_lg_menu_target"] = page
+    navigate(page)
 
 
 def navigate(page):
@@ -134,7 +188,7 @@ def nav(label, page):
     active = st.session_state.get("current_page", "dashboard") == page
     st.button(label, key=f"nav_{page}", width="stretch", icon=f":material/{ICONS[page]}:",
               type="primary" if active else "secondary", disabled=active,
-              on_click=navigate, args=(page,))
+              on_click=_menu_click, args=(page,))
 
 
 def section(label):
@@ -151,8 +205,14 @@ def render(user):
         <div class="lg-person"><span aria-hidden="true">{escape(first[:1].upper())}</span>
         <div>{escape(first)}<small>{escape(role)}</small></div></div>""")
         st.session_state["_lg_nav_run"] = st.session_state.get("_lg_nav_run", 0) + 1
-        _guard(key="lgNavigationGuard", height=1,
-               data={"run": st.session_state["_lg_nav_run"], "done": False})
+        state = st.session_state
+        pending = {
+            "session": state.setdefault("_lg_menu_session", uuid4().hex),
+            "run": state["_lg_nav_run"],
+            "target": state.pop("_lg_menu_target", None),
+        }
+        state["_lg_rendering_menu"] = pending
+        _guard(key="lgNavigationGuard", height=1, data={**pending, "done": False})
         section("Main menu")
         nav("Dashboard", "dashboard")
         if has_permission(user, "view_roster"):
