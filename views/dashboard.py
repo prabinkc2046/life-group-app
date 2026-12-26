@@ -9,7 +9,7 @@ from modules.authentication import require_permission
 from modules.database import get_database
 from modules.schedule import today
 from views.meeting_schedule import CSS, fmt
-from views import worship, reflections
+from views import weekly_worship, reflections
 from modules import worship as songs, reflections as guides
 
 STYLE = CSS + """
@@ -97,11 +97,7 @@ def skeleton(slot, loading=True):
                         fields[key].html("".join(
                             f'<div class="lg-row"><div>{cue(60)}</div><div>{cue(w)}</div></div>'
                             for w in (75,55,68)))
-        with st.container(border=True, key="lgSong"):
-            st.subheader("Weekly worship", anchor="weekly-worship")
-            fields["song"] = st.empty()
-            if loading:
-                fields["song"].html(cue(42))
+        fields["song"] = weekly_worship.skeleton(placeholder=cue(42) if loading else None)
         with st.container(border=True, key="lgGuide"):
             st.subheader("Questions & reflections", anchor="discussion")
             fields["guide"] = st.empty()
@@ -316,5 +312,5 @@ def render(user, slot, fields=None):
         else:
             st.caption("Attendance will open when a meeting is scheduled.")
     mid = items[0][0] if items else None
-    material(fields["song"], mid, cards[songs.TAB], songs, worship)
+    material(fields["song"], mid, cards[songs.TAB], songs, weekly_worship)
     material(fields["guide"], mid, cards[guides.TAB], guides, reflections)

@@ -1,4 +1,5 @@
-"""Worship reader, dashboard card and editor."""
+"""Weekly worship page, meeting selection and dashboard card."""
+from views import lyrics_editor, lyrics_reader
 from datetime import date
 from html import escape
 import streamlit as st
@@ -7,7 +8,7 @@ from modules.authentication import require_permission, has_permission
 from modules.database import get_database
 from modules.database import weekly_read
 from modules.worship import TAB, parse
-from modules.worship import load, publish, valid_link
+from modules.worship import load, valid_link
 from views.meeting_schedule import CSS, fmt
 from views.sidebar import navigate
 
@@ -30,26 +31,44 @@ color:#fff;margin:11px 0 0;max-width:71%;overflow-wrap:anywhere}
 .ww-mini .ww-artist{font-size:14px;margin-top:4px}
 .ww-empty{padding:23px;background:#f1f6f0;border:1px dashed #b3cfc1;border-radius:16px;color:#355e50}
 .ww-empty .ww-label{color:#487164;margin-bottom:7px}
-.ww-lines{white-space:pre-wrap;font:500 18px/1.75 system-ui;color:#173d32;
-overflow-wrap:anywhere;border-left:3px solid #e4c17c;padding:0 0 0 clamp(12px,2vw,24px);margin:8px 0 16px}
-.ww-lines.ww-large{font-size:clamp(22px,3vw,29px);line-height:1.6}
-.st-key-wwReader .stLinkButton a{background:#f0f6ef!important;color:#154f40!important;border:1px solid #cddfd3!important;border-radius:13px}
-.st-key-wwReader .stLinkButton a:hover{background:#dfede3!important}
-.st-key-wwReader [data-testid="stExpander"] details{background:white;border:1px solid #dce7df;border-radius:16px}
+.ww-sheet{max-width:34rem;margin:8px auto 16px;color:#173d32;
+font:500 clamp(18px,1rem + .4vw,20px)/1.75 system-ui}
+.ww-sheet.ww-large{font-size:clamp(22px,3vw,29px);line-height:1.6}
+.ww-part{margin-bottom:1.2em;padding:0 14px;border-left:4px solid transparent}
+.ww-chorus{background:#edf5f0;border-left-color:#357864;border-radius:0 12px 12px 0;
+padding-top:10px;padding-bottom:10px;font-weight:650}
+.ww-part-label{font-size:.75em;font-weight:700;color:#357864}
+.ww-lines{white-space:pre-wrap;overflow-wrap:anywhere}
+.ww-practice,.ww-practice:visited,.st-key-wwAdd button,.st-key-wwRemove button,.st-key-wwKeep button{
+ display:inline-flex!important;align-items:center;justify-content:center;gap:7px;
+ min-height:38px!important;width:fit-content!important;padding:6px 11px!important;
+ color:#185c4a!important;background:transparent!important;border:0!important;
+ border-radius:9px!important;box-shadow:none!important;text-decoration:none!important;
+ font:600 14px/1.35 system-ui!important;transition:background .15s}
+.st-key-wwAdd button p,.st-key-wwRemove button p,.st-key-wwKeep button p{font:inherit!important;color:inherit!important}
+.st-key-wwAdd button{background:#edf5ef!important}
+.st-key-wwRemove button{color:#a23b32!important}
+.ww-practice:hover,.ww-practice:active,.st-key-wwAdd button:hover,.st-key-wwKeep button:hover{background:#dfeee5!important}
+.st-key-wwRemove button:hover{background:#fbeceb!important}
+.ww-practice:focus-visible,.st-key-wwAdd button:focus-visible,.st-key-wwRemove button:focus-visible{outline:2px solid #20735c;outline-offset:2px}
+[role="dialog"]:has(.st-key-wwEditor){max-width:min(38rem,calc(100vw - 20px));max-height:94dvh;overflow-y:auto}
+.st-key-wwEditor [data-testid="stForm"]{border:0!important;padding:clamp(12px,3vw,20px)!important;box-sizing:border-box;box-shadow:none!important}
+.st-key-wwEditor textarea{font:16px/1.55 system-ui!important}
+.st-key-wwEditor [data-testid="stVerticalBlock"]{gap:.65rem}
+@media(max-width:550px){
+.ww-practice,.st-key-wwAdd button,.st-key-wwRemove button,.st-key-wwKeep button{min-height:44px!important;padding-inline:9px!important}
+.st-key-wwEditor input{font-size:16px!important}
+.st-key-wwEditor textarea{max-height:26dvh}
+}
+.st-key-wwReader [data-testid="stExpander"] details{padding:clamp(6px,1vw,12px) clamp(8px,1.4vw,16px)!important;box-sizing:border-box;background:white;border:1px solid #dce7df;border-radius:16px}
 .st-key-wwReader summary{min-height:48px;padding-inline:16px}
 .st-key-wwReader summary p{font-weight:650;color:#174738}
-.st-key-wwReader [data-testid="stForm"]{border:none;padding:0}
 @media(max-width:550px){
 .ww-title,.ww-artist{max-width:73%}
 .ww-artist{font-size:14px}
-.ww-lines{font-size:17px}
+.ww-part{padding-left:8px;padding-right:4px}
 }
-.st-key-worshipBusy button:before{content:"";display:inline-block;width:14px;height:14px;
-border:2px solid currentColor;border-right-color:transparent;border-radius:50%;margin-right:8px;
-animation:sc-spin .7s linear infinite}
-@media(prefers-reduced-motion:reduce){.st-key-worshipBusy button:before{animation:none}}
 </style>"""
-
 
 def skeleton(slot, loading=True):
     with slot.container():
@@ -64,10 +83,12 @@ def skeleton(slot, loading=True):
     return field
 
 
-def show(song, compact=False):
+def show(song, compact=False, *, editor=None):
     if not song.get("title"):
         st.html('<div class="ww-empty"><div class="ww-label">WEEKLY WORSHIP</div>'
                 'No song has been selected for this gathering yet.</div>')
+        if editor:
+            editor()
         return
     artist = escape(song.get("artist") or "")
     credit = f'<div class="ww-artist">{artist}</div>' if artist else ""
@@ -80,15 +101,17 @@ def show(song, compact=False):
     try:
         link = valid_link(song.get("link", ""))
     except ValueError:
+        link = ""
         st.caption("An editor needs to update the practice link.")
-    else:
-        if link:
-            st.link_button("Open practice link ↗", link, width="stretch")
-    if song.get("lyrics"):
-        with st.expander("Lyrics", expanded=not compact):
-            large = not compact and st.toggle("Large text", key="wwLargeLyrics")
-            size = " ww-large" if large else ""
-            st.html(f'<div class="ww-lines{size}">{escape(song["lyrics"])}</div>')
+    if link or editor:
+        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+            if link:
+                st.html(f'<a class="ww-practice" href="{escape(link, quote=True)}" '
+                        'target="_blank" rel="noopener noreferrer">Practice '
+                        '<span aria-hidden="true">↗</span></a>', width="content")
+            if editor:
+                editor()
+    lyrics_reader.render(song.get("lyrics"), compact=compact)
 
 
 def go():
@@ -121,36 +144,14 @@ def panel(user, meetings, songs):
         st.session_state.song_meeting = ids[0]
     mid = st.selectbox("Meeting · Brisbane time", ids, format_func=label, key="song_meeting")
     song = songs.get(mid,{})
-    show(song)
-    if not has_permission(user,"manage_worship"):
-        return
-    key = "song_"+mid+"_"+song.get("updated_at","new")
-    with st.expander("Edit weekly song", expanded=not song.get("title")):
-        st.caption(label(mid))
-        with st.form(key, enter_to_submit=False):
-            title = st.text_input("Song title",song.get("title",""),max_chars=180)
-            artist = st.text_input("Artist or source",song.get("artist",""),max_chars=180)
-            link = st.text_input("Practice link",song.get("link",""),placeholder="https://…",max_chars=2048)
-            lyrics = st.text_area("Lyrics",song.get("lyrics",""),height=220,
-                                  help="Paste text you have permission to share. Line breaks are preserved.")
-            remove = bool(song.get("title")) and st.checkbox("Remove this song and its lyrics from this meeting")
-            button = st.empty()
-            with button.container():
-                clicked = st.form_submit_button("Save changes",type="primary",width="stretch")
-            if clicked:
-                with button.container(key="worshipBusy"):
-                    st.form_submit_button("Saving…",disabled=True,width="stretch")
-                try:
-                    updated = publish(user,meetings[mid],songs.get(mid),title,artist,link,lyrics,remove)
-                except (PermissionError,ValueError) as exc:
-                    st.toast(str(exc),icon="⚠️")
-                except Exception:
-                    st.toast("Save unconfirmed. Refresh to check the song.",icon="⚠️")
-                else:
-                    songs.clear()
-                    songs.update(updated)
-                    st.toast("Song removed." if remove else "Song saved.",icon="✅")
-                st.rerun(scope="fragment")
+    notice = st.session_state.pop("_ww_notice", None)
+    if notice:
+        st.toast(notice[0], icon=notice[1])
+
+    def actions():
+        lyrics_editor.render(user, meetings[mid], songs.get(mid), label(mid))
+
+    show(song, editor=actions if has_permission(user, "manage_worship") else None)
 
 
 def render(user,slot,field):
