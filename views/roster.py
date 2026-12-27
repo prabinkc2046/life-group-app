@@ -98,6 +98,45 @@ overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .st-key-roActions button p{font-size:13px!important}
   .st-key-roActions button [data-testid="stIconMaterial"]{display:none!important}
 }
+
+.st-key-roPlanGrid .rp-review{background:#f5faf7;border-color:#dcece3}
+.st-key-roPlanGrid .rp-review>div{grid-template-columns:6rem minmax(0,1fr)}
+.st-key-roPlanGrid [role="radiogroup"]{gap:.65rem}
+@media(min-width:801px){
+.st-key-roPlanGrid [data-testid="stColumn"]:nth-child(2){position:sticky;top:0;align-self:flex-start}
+}
+@media(max-width:800px){
+.st-key-roPlanGrid [data-testid="stHorizontalBlock"]{flex-direction:column!important}
+.st-key-roPlanGrid [data-testid="stColumn"]{width:100%!important;min-width:0!important;flex:0 0 auto!important}
+.st-key-roPlanGrid .rp-review>div{grid-template-columns:1fr;gap:3px}
+}
+.st-key-sc_panel [role="tablist"]{
+  display:grid!important;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
+  box-sizing:border-box;width:100%;height:auto!important;max-height:none!important;
+  background:#eaf1ec!important;border-radius:15px;padding:4px!important;gap:3px!important;
+  border:0!important;overflow:hidden}
+.st-key-sc_panel [role="tablist"] [role="tab"]{
+  position:relative;display:flex!important;align-items:center;justify-content:center;
+  min-width:0!important;width:100%!important;max-width:none!important;min-height:44px;
+  height:auto!important;padding:6px 1px!important;margin:0!important;box-sizing:border-box;
+  border:0!important;border-radius:11px!important;background:transparent!important;
+  color:#123a31!important;box-shadow:none!important;touch-action:manipulation;cursor:pointer}
+.st-key-sc_panel [role="tab"] p{
+  color:inherit!important;font-size:15px!important;font-weight:500!important;
+  line-height:1.25!important;white-space:nowrap;margin:0!important}
+.st-key-sc_panel [role="tablist"] [role="tab"][aria-selected="true"]{
+  background:#fff!important;color:#125e4b!important;box-shadow:0 2px 8px #103f341c!important}
+.st-key-sc_panel [role="tablist"] [role="tab"][aria-selected="true"]::after{
+  content:"";position:absolute;inset:auto 0 0;height:2px;background:#17634f;
+  border-radius:3px;pointer-events:none}
+.st-key-sc_panel [role="tab"]:focus-visible{outline:2px solid #17634f!important;outline-offset:-2px}
+.st-key-sc_panel [data-baseweb="tab-highlight"],.st-key-sc_panel [data-baseweb="tab-border"]{display:none!important}
+@media(hover:hover){
+  .st-key-sc_panel [role="tablist"] [role="tab"][aria-selected="false"]:hover{background:#ffffff85!important}
+}
+@media(max-width:640px){
+  .st-key-sc_panel [role="tab"] p{font-size:clamp(11px,3.45vw,13px)!important}
+}
 </style>"""
 
 
@@ -276,7 +315,7 @@ def confirmation(user, data, changes, source, context=None):
         return
     token = sha256(repr((source, context, changes, [current(data["events"][k]) for k in changes])).encode()).hexdigest()
     review_key = "ro_review_" + source
-    if source != "MANUAL" and st.session_state.get(review_key) != token:
+    if source not in ("MANUAL","ROTATION") and st.session_state.get(review_key) != token:
         st.session_state.pop(review_key, None)
         preview = st.button if source == "IMPORT" else dialog_actions
         preview("Preview changes",
@@ -285,7 +324,7 @@ def confirmation(user, data, changes, source, context=None):
         return
     n = len(changes)
     count = f"{n} meeting" + ("s" if n != 1 else "")
-    if source != "MANUAL":
+    if source not in ("MANUAL","ROTATION"):
         st.markdown(f"**Review · {count}**")
         if not changes:
             st.caption("Only the yearly rules will change. No assignments will be replaced.")
@@ -449,6 +488,107 @@ def switch_rule(prefix, changed):
     state[random_key] = not any(state.get(k) for k in keys)
 
 
+def live_rotation(user, data, upcoming, prefix, saved, owned, revision, year):
+    state = st.session_state
+    rules = dict(saved)
+    dates = sorted(date.fromisoformat(m["meeting_date"]) for m in upcoming)
+    homes = sorted((h for h,v in data["homes"].items() if v["is_active"]),
+                   key=lambda h: label(data,0,h).casefold())
+    volunteers = [h for h in homes if data["homes"][h]["can_host"]]
+
+    def families(question, key, choices):
+        return st.multiselect(question, choices, format_func=lambda h:label(data,0,h),
+            default=[h for h in saved.get(key,[]) if h in choices],
+            placeholder="Choose households", key=prefix+key)
+
+    def switch(key, question):
+        rules[key] = st.toggle(question, value=saved.get(key,key!="random"),
+            key=prefix+key, on_change=switch_rule, args=(prefix,key))
+
+    with st.container(key="roPlanGrid"):
+        left, right = st.columns([1,1], gap="medium")
+        with right:
+            st.markdown("**Live preview**")
+            result = st.empty()
+            result.caption("No preview yet. Choose your dates and rules.")
+        with left:
+            st.markdown(f"**Plan meetings · {year}**")
+            span = st.date_input("Meeting dates", (dates[0],dates[-1]), min_value=dates[0],
+                                 max_value=dates[-1], format="DD/MM/YYYY", key=prefix+"range")
+            switch("random", "Randomise all duties?")
+            if rules["random"]:
+                st.caption("Turn on any rule below to leave random mode. Pairing and host exclusions still apply.")
+            else:
+                st.caption("Duties with a rule switched off are drawn at random.")
+            st.markdown("**Hosting**")
+            switch("hosts", "Should available volunteer households take turns hosting?")
+            switch("lead", "Should the host family lead the study?")
+            omit = st.toggle("Do any families prefer to host without leading?",
+                             value=bool(saved.get("except")), key=prefix+"omit")
+            rules["except"] = families("Skip these families when they host", "except", volunteers) if omit else []
+            st.markdown("**Bible study**")
+            rules["two_leads"] = st.radio("How many adults will lead the study?",
+                ["1 adult","2 adults"], index=int(bool(saved.get("two_leads"))),
+                horizontal=True,key=prefix+"pair") == "2 adults"
+            if rules["two_leads"]:
+                modes = {"either":"Either is fine", "same":"Same household only",
+                         "different":"Different households only", "mixed":"Set preferences by household"}
+                rules["pairing"] = st.radio("Which households should the two adults come from?",
+                    list(modes), format_func=modes.get,
+                    index=list(modes).index(saved.get("pairing","either")), key=prefix+"mode")
+                if rules["pairing"] == "mixed":
+                    rules["together"] = families("Only lead with someone from their own household","together",homes)
+                    rules["separate"] = families("Only lead with someone from another household","separate",
+                                                [h for h in homes if h not in rules["together"]])
+                    st.caption("Other households can lead together or with another household.")
+            st.markdown("**Snacks**")
+            switch("snacks","Should every household take a turn bringing snacks, including hosts?")
+            rules["two_snacks"] = st.radio("How many households will bring snacks?",
+                ["1 household","2 households"], index=int(saved.get("two_snacks",True)),
+                horizontal=True,key=prefix+"double") == "2 households"
+            if prefix+"seed" not in state:
+                state[prefix+"seed"] = saved.get("seed",randbits(48))
+            if st.button("Shuffle",icon=":material/shuffle:",type="tertiary",key=prefix+"shuffle"):
+                state[prefix+"seed"] = randbits(48)
+            rules["seed"] = state[prefix+"seed"]
+        if not span or len(span) != 2:
+            result.caption("No preview yet. Select the end date.")
+            return
+        if omit and not rules["except"]:
+            result.caption("Select a household to exclude or turn off the exception.")
+            return
+        meetings = sorted((m for m in upcoming if span[0].isoformat() <= m["meeting_date"] <= span[1].isoformat()
+                           and not pending_decision(m)),key=lambda m:m["meeting_date"])
+        if not meetings:
+            result.info("No confirmed meetings in this range.")
+            return
+        with right:
+            try:
+                with st.spinner("Updating preview…"):
+                    changes, ownership, warnings = planner.plan(data,meetings,rules,owned,"plan")
+            except ValueError as exc:
+                result.warning(str(exc))
+                return
+            result.caption(f"{len(meetings)} meetings · {len(changes)} changing")
+            st.caption("Manual and imported assignments stay in place. Pending dates are skipped.")
+            with st.container(height=440,border=False):
+                for m in meetings:
+                    mid = m["meeting_id"]
+                    st.html(preview_card(data,mid,changes.get(mid,current(m))))
+                    for warning in warnings:
+                        if warning.startswith(m["meeting_date"]):
+                            st.caption("⚠ " + warning.split(" · ",1)[-1])
+            if warnings:
+                st.caption("Check highlighted dates for open duties or exceptions before saving.")
+    if not changes and rules == saved:
+        st.caption("The roster already matches these rules.")
+        return
+    if not changes:
+        st.caption("Only your yearly rules will change.")
+    confirmation(user,data,changes,"ROTATION",(year,rules,"plan",ownership,revision))
+    return True
+
+
 @st.dialog("Roster rotation", width="large", on_dismiss="ignore")
 def rotation(user, data, year, upcoming, session, deleting):
     if not rotation_content(user, data, year, upcoming, session, deleting):
@@ -468,6 +608,8 @@ def rotation_content(user, data, year, upcoming, session, deleting):
             return
         state["ro_plan_loaded"] = session
     saved, owned, revision = state["ro_plan_history"]
+    if not deleting:
+        return live_rotation(user,data,upcoming,prefix,saved,owned,revision,year)
     rules = dict(saved)
     dates = sorted(date.fromisoformat(m["meeting_date"]) for m in upcoming)
     a, b = st.columns(2)
@@ -490,46 +632,6 @@ def rotation_content(user, data, year, upcoming, session, deleting):
                        "Meetings, notes and attendance stay in place.")
         else:
             st.caption("Keeps older rosters and meetings edited manually or imported after generation.")
-    else:
-        meetings = [m for m in meetings if not pending_decision(m)]
-        st.markdown(f"**Rotation rules · {year}**")
-        st.caption("Changes apply to the selected dates. Manual and imported assignments stay in place. "
-                   "Pending meetings are skipped. Each switched-off duty is drawn randomly.")
-        for name, title, hint in [
-            ("hosts", "Alternate hosts", "Take turns among available volunteer households."),
-            ("lead", "Host family leads the study", "Choose available adults from the host family first."),
-            ("snacks", "Rotate snacks", "Start at random and give each household a turn, including hosts."),
-            ("random", "Randomise all duties", "Turns off the other rules and draws from eligible people and households."),
-        ]:
-            rules[name] = st.toggle(title, value=saved.get(name, name != "random"),
-                                    key=prefix+name, on_change=switch_rule, args=(prefix,name), help=hint)
-        if not any(rules[k] for k in ("hosts","lead","snacks","random")):
-            st.warning("Select a rule or turn on randomisation.")
-            return
-        if rules["lead"]:
-            homes = sorted([h for h,v in data["homes"].items() if v["can_host"] and v["is_active"]],
-                           key=lambda h:label(data,0,h).casefold())
-            rules["except"] = st.multiselect("When these families host, choose someone else to lead",
-                homes, default=[h for h in saved.get("except",[]) if h in homes],
-                format_func=lambda h:label(data,0,h), key=prefix+"except", placeholder="No exceptions")
-        else:
-            rules["except"] = saved.get("except", [])
-        st.markdown("**For each meeting**")
-        rules["two_leads"] = st.radio(
-            "How many adults will lead the study?",
-            ["1 adult", "2 adults together"], horizontal=True,
-            index=int(bool(saved.get("two_leads", False))), key=prefix+"pair"
-        ) == "2 adults together"
-        rules["two_snacks"] = st.radio(
-            "How many households will bring snacks?",
-            ["1 household", "2 households"], horizontal=True,
-            index=int(bool(saved.get("two_snacks", True))), key=prefix+"double"
-        ) == "2 households"
-        if prefix+"seed" not in state:
-            state[prefix+"seed"] = saved.get("seed", randbits(48))
-        if st.button("Shuffle", icon=":material/shuffle:", type="tertiary", key=prefix+"shuffle"):
-            state[prefix+"seed"] = randbits(48)
-        rules["seed"] = state[prefix+"seed"]
     if not meetings:
         st.info("No eligible meetings in this range.")
         return

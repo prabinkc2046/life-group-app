@@ -30,6 +30,64 @@ def history(db, year):
     return rules, owned, revision
 
 
+def assign_leads(data, v, adults, rules, used, rng):
+    """Choose a complete eligible pair first, retaining fixed assignments."""
+    host = v[0]
+    def home(k):
+        return data["people"].get(k, {}).get("household_id", "")
+
+    excluded = bool(host and host in rules.get("except", []))
+    prefer = bool(host and rules["lead"] and not excluded)
+    mode = rules.get("pairing", "either")
+    together = set(rules.get("together", []))
+    separate = set(rules.get("separate", []))
+    def allowed(a, b):
+        x, y = home(a), home(b)
+        if not x or not y:
+            return mode == "either" and x not in together and y not in together
+        if mode == "same":
+            return x == y
+        if mode == "different":
+            return x != y
+        if mode == "mixed":
+            if x in together or y in together:
+                return x == y
+            if x in separate or y in separate:
+                return x != y
+        return True
+
+    if excluded and any(k and home(k) == host for k in (v[1], v[3])):
+        return "Saved lead belongs to an excluded host. Edit this meeting manually."
+    if v[3]:
+        if not rules["two_leads"] or not allowed(v[1], v[3]):
+            return "Saved pair kept. Edit this meeting to change the pairing."
+        return ""
+    candidates = sorted(k for k in adults if k != v[1] and not (excluded and home(k) == host))
+    def score(pair):
+        return (int(prefer and not any(home(k) == host for k in pair)),
+                sum(used.get(k, 0) for k in pair) if rules["lead"] else 0,
+                rng.random())
+
+    if rules["two_leads"]:
+        first = [v[1]] if v[1] else candidates
+        pairs = ((a,b) for a in first for b in candidates if a != b and allowed(a,b))
+        best = min(pairs, key=score, default=None)
+        if best:
+            v[1], v[3] = best
+            if prefer and home(v[3]) == host and v[1] in candidates:
+                v[1], v[3] = v[3], v[1]
+            if prefer and host not in map(home, best):
+                return "No eligible host pair. Other adults selected."
+            return ""
+    if not v[1] and candidates:
+        v[1] = min(candidates, key=lambda k: score((k,)))
+    if rules["two_leads"]:
+        return "No eligible pair. The second place is open."
+    if prefer and v[1] and home(v[1]) != host:
+        return "Host unavailable or an existing lead was retained."
+    return ""
+
+
 def plan(data, meetings, rules, owned, mode):
     rng = Random(rules.get("seed", 0))
     pools = {m["meeting_id"]: options(data, m["meeting_id"]) for m in meetings}
@@ -75,23 +133,9 @@ def plan(data, meetings, rules, owned, mode):
             if not v[0]:
                 v[0] = take(hosts, host_pool, rules["hosts"])
             advance(hosts, v[0])
-            for i in (1, 3) if rules["two_leads"] else (1,):
-                if v[i]:
-                    continue
-                candidates = sorted(adults - {v[1], v[3]})
-                home = lambda k: data["people"][k]["household_id"]
-                if rules["lead"] and v[0]:
-                    if v[0] in rules["except"]:
-                        candidates = [k for k in candidates if home(k) != v[0]]
-                    else:
-                        candidates = [k for k in candidates if home(k) == v[0]] or candidates
-                if candidates:
-                    if rules["lead"]:
-                        fewest = min(leads_used.get(k, 0) for k in candidates)
-                        candidates = [k for k in candidates if leads_used.get(k, 0) == fewest]
-                    v[i] = rng.choice(candidates)
-                if not v[1]:
-                    break
+            notice = assign_leads(data, v, adults, rules, leads_used, rng)
+            if notice:
+                warnings.append(m["meeting_date"] + " · " + notice)
             for k in (v[1], v[3]):
                 if k:
                     leads_used[k] = leads_used.get(k, 0) + 1
