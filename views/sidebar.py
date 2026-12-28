@@ -3,6 +3,7 @@ from html import escape
 import streamlit as st
 from modules.authentication import sign_out_button, has_permission
 from modules.page_cache import clear
+from modules.settings import route_enabled
 
 import sys
 from uuid import uuid4
@@ -172,7 +173,7 @@ button[data-lg-wait="true"]::after {
 
 ICONS = dict(dashboard="space_dashboard", schedule="calendar_month", roster="assignment",
              attendance="how_to_reg", worship="music_note", reflections="menu_book",
-             requests="person_add", households="diversity_3")
+             requests="person_add", households="diversity_3", settings="settings")
 
 
 def _menu_click(page):
@@ -195,7 +196,7 @@ def section(label):
     st.html(f'<div class="lg-section">{escape(label)}</div>')
 
 
-def render(user):
+def render(user, flags):
     first = str(user["first_name"]).strip()
     role = "Administrator" if user["role"] == "Admin" else str(user["role"])
     with st.sidebar, st.container(key="lgMenu"):
@@ -215,15 +216,15 @@ def render(user):
         _guard(key="lgNavigationGuard", height=1, data={**pending, "done": False})
         section("Main menu")
         nav("Dashboard", "dashboard")
-        if has_permission(user, "view_roster"):
-            nav("Meeting Schedule", "schedule")
-            nav("Roster", "roster")
-        if has_permission(user, "view_attendance"):
-            nav("Attendance", "attendance")
-        if has_permission(user, "view_worship"):
-            nav("Weekly worship", "worship")
-        if has_permission(user, "view_reflections"):
-            nav("Questions & reflections", "reflections")
+        for label, route, permission in (
+            ("Meeting Schedule", "schedule", "view_roster"),
+            ("Roster", "roster", "view_roster"),
+            ("Attendance", "attendance", "view_attendance"),
+            ("Weekly worship", "worship", "view_worship"),
+            ("Questions & reflections", "reflections", "view_reflections"),
+        ):
+            if has_permission(user, permission) and route_enabled(flags, route):
+                nav(label, route)
         if has_permission(user, "manage_households"):
             section("Administration")
             nav("Households & Members", "households")
@@ -233,6 +234,7 @@ def render(user):
             if st.button("Invitation code", icon=":material/key:", key="manage_invites", width="stretch"):
                 from modules.invitations import manage
                 manage()
+            nav("Settings", "settings")
         section("Account")
         st.button("Refresh", icon=":material/refresh:", key="refresh_application",
                   width="stretch", on_click=clear)

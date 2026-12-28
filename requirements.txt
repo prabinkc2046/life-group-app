@@ -34,6 +34,7 @@ pyasn1==0.6.5
 pyasn1_modules==0.4.2
 pycparser==3.12
 pydeck==0.9.4
+pypdfium2==5.16.1
 python-dateutil==4.0.0
 python-multipart==0.0.37
 referencing==0.37.0

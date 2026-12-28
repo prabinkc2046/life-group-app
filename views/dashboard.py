@@ -3,7 +3,7 @@ from datetime import date, timedelta
 from html import escape
 
 import streamlit as st
-from modules import page_cache
+from modules import page_cache, settings as features
 from modules.attendance_store import read, status, totals, save, YES, NO
 from modules.authentication import require_permission
 from modules.database import get_database
@@ -67,28 +67,39 @@ def cue(width):
             f'style="display:inline-block;width:{width}%;height:.72em;vertical-align:middle"></span>')
 
 
-def skeleton(slot, loading=True):
+def skeleton(slot, loading=True, *, flags=None):
     """Create the permanent layout, reserving placeholders for cold reads."""
+    flags = flags or {}
     fields = {}
     with slot.container():
         st.html(STYLE + '<div class="sc-head"><small>MAIN MENU / DASHBOARD</small></div>')
         fields["top"] = st.empty()
         if loading:
-            fields["top"].html(overview())
-        fields["attendance"] = st.empty()
-        if loading:
-            with fields["attendance"].container():
-                with st.container():
-                    st.html(counts())
-                    with st.container(border=True, key="lgReply_loading"):
-                        st.html('<div style="line-height:1.6"><strong>Your reply · </strong>'+cue(16)+'</div>')
-                        for col, (label, icon) in zip(st.columns(2), ANSWERS):
-                            col.button(label, icon=icon, disabled=True, width="stretch", key="loading_"+label)
-        st.html(TABS)
-        for col, key, card, title in zip(
-            st.columns(2), ("mine", "next"), ("lgMine", "lgNext"),
-            ("Your turn", "Coming up"),
-        ):
+            fields["top"].html(overview(flags=flags))
+        if flags.get("dashboard_attendance"):
+            fields["attendance"] = st.empty()
+            if loading:
+                with fields["attendance"].container():
+                    with st.container():
+                        st.html(counts())
+                        with st.container(border=True, key="lgReply_loading"):
+                            st.html('<div style="line-height:1.6"><strong>Your reply · </strong>'+cue(16)+'</div>')
+                            for col, (label, icon) in zip(st.columns(2), ANSWERS):
+                                col.button(label, icon=icon, disabled=True, width="stretch", key="loading_"+label)
+        links = []
+        if flags.get("dashboard_worship"):
+            links.append('<a href="#weekly-worship">🎵 Worship</a>')
+        if flags.get("dashboard_reflections"):
+            links.append('<a href="#discussion">📖 Discussion</a>')
+        if links:
+            st.html('<nav class="lg-tabs" aria-label="Jump to">'+"".join(links)+'</nav>')
+        panels = []
+        if flags.get("dashboard_duties"):
+            panels.append(("mine","lgMine","Your turn"))
+        if flags.get("dashboard_upcoming"):
+            panels.append(("next","lgNext","Coming up"))
+        columns = st.columns(len(panels)) if panels else []
+        for col, (key,card,title) in zip(columns,panels):
             with col.container(border=True, key=card):
                 st.subheader(title)
                 with st.container(height=300, border=False):
@@ -97,12 +108,14 @@ def skeleton(slot, loading=True):
                         fields[key].html("".join(
                             f'<div class="lg-row"><div>{cue(60)}</div><div>{cue(w)}</div></div>'
                             for w in (75,55,68)))
-        fields["song"] = weekly_worship.skeleton(placeholder=cue(42) if loading else None)
-        with st.container(border=True, key="lgGuide"):
-            st.subheader("Questions & reflections", anchor="discussion")
-            fields["guide"] = st.empty()
-            if loading:
-                fields["guide"].html(cue(45))
+        if flags.get("dashboard_worship"):
+            fields["song"] = weekly_worship.skeleton(placeholder=cue(42) if loading else None)
+        if flags.get("dashboard_reflections"):
+            with st.container(border=True, key="lgGuide"):
+                st.subheader("Questions & reflections", anchor="discussion")
+                fields["guide"] = st.empty()
+                if loading:
+                    fields["guide"].html(cue(45))
     return fields
 
 
@@ -130,7 +143,7 @@ def names(data, m):
             labels("homes","display_name",["food_household_id","second_food_household_id"]))
 
 
-def overview(data=None, user=None, items=None, saturday=None):
+def overview(data=None, user=None, items=None, saturday=None, flags=None):
     loading = data is None
     name = cue(25) if loading else escape(data["people"][user["user_id"]]["first_name"])
     label = "NEXT MEETING"
@@ -155,11 +168,14 @@ def overview(data=None, user=None, items=None, saturday=None):
             day_text, clock = "No upcoming meetings", "Check back later"
             values = ["—"] * 3
     cards = "".join(f'<div><span>{title}</span><b>{value}</b></div>'
-                    for title,value in zip(("Hosting","Leading","Food"),values))
+                    for title,value in zip(("Hosting","Study led by","Snacks"),values))
+    if not flags.get("dashboard_responsibilities"):
+        cards = ""
+    grid = f'<div class="lg-grid">{cards}</div>' if cards else ""
     return f"""<div class="sc-head"><h1>Welcome, {name}</h1></div>
     <div class="lg-hero"><small>{label}</small>
     <div class="lg-date">{day_text}</div>{clock} · Brisbane
-    <div class="lg-grid">{cards}</div></div>"""
+    {grid}</div>"""
 
 
 def counts(data=None, mid=None):
@@ -196,19 +212,22 @@ def reply(data, user, mid):
     if action:
         require_permission(user, "update_attendance")
         try:
+            features.require_attendance(user, dashboard=True)
             save(user, data, mid, {uid}, action)
             fresh = read(get_database(), user)
             if fresh["meetings"].get(mid) != data["meetings"][mid]:
                 raise ValueError("Meeting changed. Refresh to see the latest schedule.")
             data.update(fresh)
-        except (PermissionError, ValueError) as exc:
+        except PermissionError:
+            st.rerun()
+        except ValueError as exc:
             st.toast(str(exc), icon="⚠️")
         except Exception:
             st.toast("Reply unconfirmed. Refresh to check before retrying.", icon="⚠️")
         st.rerun(scope="fragment")
 
 
-def plans(data,user,items,saturday):
+def plans(data,user,items,saturday,flags):
     uid = user["user_id"]
     hid = data["people"][uid]["household_id"]
     mine, upcoming = [], []
@@ -222,10 +241,13 @@ def plans(data,user,items,saturday):
             pills = "".join(f'<span class="lg-pill">{ROLE_TEXT[role]}</span>' for role in roles)
             mine.append(f'<div class="lg-row">{stamp}<div>{pills}</div></div>')
         if mid != items[0][0] and len(upcoming)<4:
+            if not flags["dashboard_responsibilities"]:
+                upcoming.append(f'<div class="lg-row">{stamp}<div>{fmt(m["meeting_time"])}</div></div>')
+                continue
             host, lead, food = names(data,m)
-            food_lines = "".join(f'<small>Food · {home}</small>' for home in food)
+            food_lines = "".join(f'<small>Snacks · {home}</small>' for home in food)
             upcoming.append(f'<div class="lg-row">{stamp}<div><b>{host} · {fmt(m["meeting_time"])}</b>'
-                            f'<small>Leading · {lead}</small>{food_lines}</div></div>')
+                            f'<small>Study led by · {lead}</small>{food_lines}</div></div>')
     return ("".join(mine) or "Nothing for you to do yet.",
             "".join(upcoming) or "No later meetings scheduled.")
 
@@ -283,10 +305,12 @@ def material(field, mid, grid, schema, view):
         view.show(record, compact=True)
 
 
-def render(user, slot, fields=None):
+def render(user, slot, fields=None, *, flags=None):
     require_permission(user, "view_dashboard")
+    if flags is None:
+        flags = features.for_user(features.load(),user)
     if fields is None:
-        fields = skeleton(slot)
+        fields = skeleton(slot, flags=flags)
     try:
         def load_page():
             source = DashboardRead(get_database())
@@ -295,8 +319,8 @@ def render(user, slot, fields=None):
         now = today()
         saturday = now + timedelta(days=(5-now.weekday())%7)
         items = sorted(data["meetings"].items(), key=lambda pair: pair[1]["meeting_date"])
-        top = overview(data, user, items, saturday)
-        mine, upcoming = plans(data, user, items, saturday)
+        top = overview(data, user, items, saturday, flags)
+        mine, upcoming = plans(data, user, items, saturday, flags)
     except (PermissionError, ValueError) as exc:
         slot.error(str(exc))
         return
@@ -304,13 +328,18 @@ def render(user, slot, fields=None):
         slot.error("Could not load the dashboard. Check Google Sheets and select Refresh.")
         return
     fields["top"].html(top)
-    fields["mine"].html(mine)
-    fields["next"].html(upcoming)
-    with fields["attendance"].container():
-        if items:
-            reply(data, user, items[0][0])
-        else:
-            st.caption("Attendance will open when a meeting is scheduled.")
+    if "mine" in fields:
+        fields["mine"].html(mine)
+    if "next" in fields:
+        fields["next"].html(upcoming)
+    if "attendance" in fields:
+        with fields["attendance"].container():
+            if items:
+                reply(data, user, items[0][0])
+            else:
+                st.caption("Attendance will open when a meeting is scheduled.")
     mid = items[0][0] if items else None
-    material(fields["song"], mid, cards[songs.TAB], songs, weekly_worship)
-    material(fields["guide"], mid, cards[guides.TAB], guides, reflections)
+    if "song" in fields:
+        material(fields["song"], mid, cards[songs.TAB], songs, weekly_worship)
+    if "guide" in fields:
+        material(fields["guide"], mid, cards[guides.TAB], guides, reflections)
