@@ -1,19 +1,21 @@
 """views/roster.py — Streamlit interface for the shared roster."""
+from collections import Counter
 from datetime import date
 from html import escape
 from hashlib import sha256
 import streamlit as st
-from secrets import randbits
+
 from modules import page_cache, roster_rotation as planner
 from modules.authentication import require_permission, has_permission
 from modules.database import get_database
 from modules.schedule import events, today
 from modules.roster import (pending_decision, ROLE, read, current, editable, label, options, issues,
-                            household, overlap, suggest, commit)
+                            household, overlap, lead_home, commit)
 from modules.roster_import import COLUMNS, columns_for, clean, decode, review, csv_template
 from views.meeting_schedule import CSS, fmt
 
 HEIGHT = 680
+DUTIES = (("Hosting", "#166653"), ("Study", "#6562aa"), ("Snacks", "#b8701c"))
 
 STYLE = """
 <style>
@@ -99,17 +101,20 @@ overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .st-key-roActions button [data-testid="stIconMaterial"]{display:none!important}
 }
 
-.st-key-roPlanGrid .rp-review{background:#f5faf7;border-color:#dcece3}
-.st-key-roPlanGrid .rp-review>div{grid-template-columns:6rem minmax(0,1fr)}
-.st-key-roPlanGrid [role="radiogroup"]{gap:.65rem}
-@media(min-width:801px){
-.st-key-roPlanGrid [data-testid="stColumn"]:nth-child(2){position:sticky;top:0;align-self:flex-start}
-}
-@media(max-width:800px){
-.st-key-roPlanGrid [data-testid="stHorizontalBlock"]{flex-direction:column!important}
-.st-key-roPlanGrid [data-testid="stColumn"]{width:100%!important;min-width:0!important;flex:0 0 auto!important}
-.st-key-roPlanGrid .rp-review>div{grid-template-columns:1fr;gap:3px}
-}
+[role="dialog"]:has(.st-key-roPlan){width:min(1100px,96vw)!important;max-width:96vw!important}
+.st-key-roHidden{display:none!important}
+[data-testid="stColumn"]:has(.st-key-roShutLeft),[data-testid="stColumn"]:has(.st-key-roShutRight){
+flex:0 0 52px!important;width:52px!important;min-width:52px!important}
+.rd-key{display:flex;gap:16px;flex-wrap:wrap;font-size:.82rem;margin-bottom:6px}
+.rd-key i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.rd-row{padding:9px 0;border-bottom:1px solid #e5ece8;color:#173f35}
+.rd-name{display:flex;justify-content:space-between;gap:8px;font-size:.9rem;overflow-wrap:anywhere}
+.rd-bar{display:flex;margin-top:5px;min-height:28px}
+.rd-bar span{text-align:center;font-size:.78rem;min-width:14px}
+.rd-bar i{display:block;height:9px;margin:0 1px 3px;border-radius:3px}
+@media(max-width:640px){[data-testid="stColumn"]:has(.st-key-roShutLeft),
+[data-testid="stColumn"]:has(.st-key-roShutRight){width:100%!important;flex-basis:auto!important}}
+
 .st-key-sc_panel [role="tablist"]{
   display:grid!important;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
   box-sizing:border-box;width:100%;height:auto!important;max-height:none!important;
@@ -142,9 +147,9 @@ overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
 def heading(items=None):
     active = [m for m in items or [] if editable(m)]
-    counts = [len(active),sum(all(current(m)[:3]) for m in active),
+    counts = [len(active),sum(all(current(m)[i] for i in (0,1,2,4)) for m in active),
               sum(not m["host_household_id"] for m in active),
-              sum(sum(not k for k in current(m)[:3]) for m in active)]
+              sum(sum(not current(m)[i] for i in (0,1,2,4)) for m in active)]
     cards = ""
     for title,n in zip(["Upcoming","Complete","Host gaps","Open duties"],counts):
         value = (f"<b>{n}</b>" if items is not None else
@@ -174,11 +179,11 @@ def show_list(data,items,user):
     for m in items:
         day = date.fromisoformat(m["meeting_date"])
         values = current(m)
-        mine = [bool(k and k==(user["user_id"] if ROLE[i]==1 else data["people"][user["user_id"]]["household_id"]))
-                for i,k in enumerate(values[:5])]
+        hid=data["people"][user["user_id"]]["household_id"]
+        mine=[bool(k and hid and household(data,i,k)==hid) for i,k in enumerate(values[:5])]
         if view!="All dates" and not editable(m):
             continue
-        if view=="My duties" and not any(mine) or view=="Open duties" and all(values[:3]):
+        if view=="My duties" and not any(mine) or view=="Open duties" and all(values[i] for i in (0,1,2,4)):
             continue
         if m["status"]!="Scheduled":
             body = escape(m["status"])
@@ -190,7 +195,9 @@ def show_list(data,items,user):
                 yours = any(mine[i] for i in assigned)
                 kind = " mine" if yours else "" if assigned else " open"
                 you = " · You ✓" if yours else ""
-                names = "<br>".join(escape(label(data, i, values[i])) for i in assigned)
+                names = "<br>".join(dict.fromkeys(escape(label(data, i, values[i])) for i in assigned))
+                if indices==(2,4) and len(assigned)==1:
+                    names+="<br>1 more needed"
                 boxes.append(f'<div class="ro-duty{kind}"><small>{escape(title)}{you}</small>'
                              f'{names or "Unassigned"}</div>')
             body = '<div class="ro-duties">'+"".join(boxes)+'</div>'
@@ -227,13 +234,10 @@ GROUPS = (("Host", (0,)), ("Study led by", (1, 3)), ("Snacks", (2, 4)))
 
 
 def names_for(data, values, indices):
-    return " · ".join(label(data, i, values[i]) for i in indices if values[i]) or "Unassigned"
+    return " · ".join(dict.fromkeys(label(data, i, values[i]) for i in indices if values[i])) or "Unassigned"
 
 
 def friendly(message):
-    for old, new in (("Second food household", "Snack household"), ("Co-leader", "Study lead"),
-                     ("Leader", "Study lead"), ("Food", "Snack household")):
-        message = message.replace(old, new)
     return message
 
 
@@ -327,16 +331,13 @@ def confirmation(user, data, changes, source, context=None):
     if source not in ("MANUAL","ROTATION"):
         st.markdown(f"**Review · {count}**")
         if not changes:
-            st.caption("Only the yearly rules will change. No assignments will be replaced.")
+            st.caption("Only study preferences will change.")
         elif source == "CLEAR":
             st.warning("Review the crossed-out assignments below. Clearing them cannot be undone here.")
         with st.container(height=300 if n > 2 else "content", border=False):
             if changes:
                 st.html("".join(preview_card(data, mid, v) for mid, v in changes.items()))
-    shared = [data["events"][k]["meeting_date"] for k, v in changes.items() if overlap(data, v)]
-    if shared and not context:
-        st.warning("One household has multiple duties on " + ", ".join(shared))
-    if any(v[5] for v in changes.values()):
+    if source != "ROTATION" and any(v[5] for v in changes.values()):
         st.caption("Planner notes are visible to admins and editors and included in their exports.")
     # Keep the same widget and layout position throughout the save.
     if source == "CLEAR" and not st.checkbox(f"Clear the reviewed assignments for {count}", key="clear_"+token):
@@ -344,7 +345,7 @@ def confirmation(user, data, changes, source, context=None):
         return
     title = {"CLEAR":"Clear roster", "MANUAL":"Save roster", "ROTATION":"Save rotation", "IMPORT":"Import roster"}[source]
     if not changes:
-        title = "Save rules"
+        title = "Save preferences"
     key = "ro_save_" + token
     status = st.empty()
     if source == "IMPORT":
@@ -455,6 +456,12 @@ def assignment_fields(user, data, m, prefix):
         i = indices[0]
         pool = pools[ROLE[i]]
         old = [values[j] for j in indices if values[j]]
+        if i==1:
+            old=list(dict.fromkeys("HH:"+lead_home(data,k) for k in old))
+            if len(old)>1:
+                st.caption("Choose one household to replace the two earlier study leads.")
+                old=[]
+            old=[k for k in old if k in pool]
         key = base + str(i)
         live = st.session_state.get(key, [])
         live = [live] if isinstance(live, str) else live or []
@@ -465,151 +472,248 @@ def assignment_fields(user, data, m, prefix):
                 return "Unassigned"
             return label(data,i,k) + (" · unavailable" if k not in pool else "")
 
-        if i == 0:
+        if i in (0,1):
             choices.insert(0, "")
-            selected[0] = st.selectbox(title, choices, index=choices.index(values[0]),
+            selected[i] = st.selectbox(title, choices, index=choices.index(old[0] if old else ""),
                                        format_func=display, key=key)
         else:
             picks = st.multiselect(title, choices, default=old, format_func=display, key=key,
-                                   max_selections=2, placeholder="Choose up to two adults" if i==1
-                                   else "Choose up to two households")
+                                   max_selections=2, placeholder="Choose two households")
             for j, pick in zip(indices, picks):
                 selected[j] = pick
     return tuple(selected)
 
 
-def switch_rule(prefix, changed):
-    state = st.session_state
-    keys = [prefix + name for name in ("hosts", "lead", "snacks")]
-    random_key = prefix + "random"
-    if changed == "random" and state[random_key]:
-        for key in keys:
-            state[key] = False
-    state[random_key] = not any(state.get(k) for k in keys)
+def duty_counts(data, meetings, changes=None):
+    """Host, study and snack turns per household."""
+    changes = changes or {}
+    counts = [Counter(), Counter(), Counter()]
+    dates = 0
+    for m in meetings:
+        if m["status"] != "Scheduled" or pending_decision(m):
+            continue
+        v = changes.get(m["meeting_id"], current(m))
+        dates += 1
+        counts[0].update({v[0]} - {""})
+        counts[1].update({lead_home(data, k) for k in (v[1], v[3]) if k})
+        counts[2].update({v[2], v[4]} - {""})
+    homes = {h for h, p in data["homes"].items() if p["is_active"]}.union(*counts)
+    ordered = sorted(homes, key=lambda h: (-sum(c[h] for c in counts),
+                                           label(data, 0, h).casefold(), h))
+    return counts, ordered, dates
 
 
-def live_rotation(user, data, upcoming, prefix, saved, owned, revision, year):
-    state = st.session_state
-    rules = dict(saved)
-    dates = sorted(date.fromisoformat(m["meeting_date"]) for m in upcoming)
-    homes = sorted((h for h,v in data["homes"].items() if v["is_active"]),
-                   key=lambda h: label(data,0,h).casefold())
-    volunteers = [h for h in homes if data["homes"][h]["can_host"]]
-
-    def families(question, key, choices):
-        return st.multiselect(question, choices, format_func=lambda h:label(data,0,h),
-            default=[h for h in saved.get(key,[]) if h in choices],
-            placeholder="Choose households", key=prefix+key)
-
-    def switch(key, question):
-        rules[key] = st.toggle(question, value=saved.get(key,key!="random"),
-            key=prefix+key, on_change=switch_rule, args=(prefix,key))
-
-    with st.container(key="roPlanGrid"):
-        left, right = st.columns([1,1], gap="medium")
-        with right:
-            st.markdown("**Live preview**")
-            result = st.empty()
-            result.caption("No preview yet. Choose your dates and rules.")
-        with left:
-            st.markdown(f"**Plan meetings · {year}**")
-            span = st.date_input("Meeting dates", (dates[0],dates[-1]), min_value=dates[0],
-                                 max_value=dates[-1], format="DD/MM/YYYY", key=prefix+"range")
-            switch("random", "Randomise all duties?")
-            if rules["random"]:
-                st.caption("Turn on any rule below to leave random mode. Pairing and host exclusions still apply.")
-            else:
-                st.caption("Duties with a rule switched off are drawn at random.")
-            st.markdown("**Hosting**")
-            switch("hosts", "Should available volunteer households take turns hosting?")
-            switch("lead", "Should the host family lead the study?")
-            omit = st.toggle("Do any families prefer to host without leading?",
-                             value=bool(saved.get("except")), key=prefix+"omit")
-            rules["except"] = families("Skip these families when they host", "except", volunteers) if omit else []
-            st.markdown("**Bible study**")
-            rules["two_leads"] = st.radio("How many adults will lead the study?",
-                ["1 adult","2 adults"], index=int(bool(saved.get("two_leads"))),
-                horizontal=True,key=prefix+"pair") == "2 adults"
-            if rules["two_leads"]:
-                modes = {"either":"Either is fine", "same":"Same household only",
-                         "different":"Different households only", "mixed":"Set preferences by household"}
-                rules["pairing"] = st.radio("Which households should the two adults come from?",
-                    list(modes), format_func=modes.get,
-                    index=list(modes).index(saved.get("pairing","either")), key=prefix+"mode")
-                if rules["pairing"] == "mixed":
-                    rules["together"] = families("Only lead with someone from their own household","together",homes)
-                    rules["separate"] = families("Only lead with someone from another household","separate",
-                                                [h for h in homes if h not in rules["together"]])
-                    st.caption("Other households can lead together or with another household.")
-            st.markdown("**Snacks**")
-            switch("snacks","Should every household take a turn bringing snacks, including hosts?")
-            rules["two_snacks"] = st.radio("How many households will bring snacks?",
-                ["1 household","2 households"], index=int(saved.get("two_snacks",True)),
-                horizontal=True,key=prefix+"double") == "2 households"
-            if prefix+"seed" not in state:
-                state[prefix+"seed"] = saved.get("seed",randbits(48))
-            if st.button("Shuffle",icon=":material/shuffle:",type="tertiary",key=prefix+"shuffle"):
-                state[prefix+"seed"] = randbits(48)
-            rules["seed"] = state[prefix+"seed"]
-        if not span or len(span) != 2:
-            result.caption("No preview yet. Select the end date.")
-            return
-        if omit and not rules["except"]:
-            result.caption("Select a household to exclude or turn off the exception.")
-            return
-        meetings = sorted((m for m in upcoming if span[0].isoformat() <= m["meeting_date"] <= span[1].isoformat()
-                           and not pending_decision(m)),key=lambda m:m["meeting_date"])
-        if not meetings:
-            result.info("No confirmed meetings in this range.")
-            return
-        with right:
-            try:
-                with st.spinner("Updating preview…"):
-                    changes, ownership, warnings = planner.plan(data,meetings,rules,owned,"plan")
-            except ValueError as exc:
-                result.warning(str(exc))
-                return
-            result.caption(f"{len(meetings)} meetings · {len(changes)} changing")
-            st.caption("Manual and imported assignments stay in place. Pending dates are skipped.")
-            with st.container(height=440,border=False):
-                for m in meetings:
-                    mid = m["meeting_id"]
-                    st.html(preview_card(data,mid,changes.get(mid,current(m))))
-                    for warning in warnings:
-                        if warning.startswith(m["meeting_date"]):
-                            st.caption("⚠ " + warning.split(" · ",1)[-1])
-            if warnings:
-                st.caption("Check highlighted dates for open duties or exceptions before saving.")
-    if not changes and rules == saved:
-        st.caption("The roster already matches these rules.")
+def duty_chart(data, meetings):
+    counts, ordered, dates = duty_counts(data, meetings)
+    if not ordered:
         return
-    if not changes:
-        st.caption("Only your yearly rules will change.")
-    confirmation(user,data,changes,"ROTATION",(year,rules,"plan",ownership,revision))
-    return True
+    def total(h):
+        return sum(c[h] for c in counts)
+    peak=max(1,*(total(h) for h in ordered))
+    palette=("#166653","#6562aa","#cd832b")
+    legend="".join(f'<span><i style="background:{color}"></i>{name} <b>{sum(c.values())}</b></span>'
+                   for name,color,c in zip(("Hosting","Study","Snacks"),palette,counts))
+    lines=[]
+    for h in ordered:
+        bars="".join(f'<i style="background:{color};width:{100*c[h]/peak:.3f}%"></i>'
+                     for c,color in zip(counts,palette))
+        nums="".join(f'<span><i style="background:{color}"></i>{name} {c[h]}</span>'
+                     for name,color,c in zip(("Host","Study","Snacks"),palette,counts))
+        lines.append(f'<div class="hd-line"><div class="hd-name"><b>{escape(label(data,0,h))}</b>'
+                     f'<strong>{total(h)}</strong></div><div class="hd-track">{bars}</div>'
+                     f'<div class="hd-nums">{nums}</div></div>')
+    with st.expander("Duty distribution"):
+        st.html("""<style>
+        .hd{color:#173f35;font-size:.9rem;line-height:1.4;font-variant-numeric:tabular-nums}
+        .hd-name,.hd-nums,.hd-key{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap}
+        .hd-name{justify-content:space-between;flex-wrap:nowrap;overflow-wrap:anywhere}
+        .hd-name strong{color:#185c4a;font-size:1rem}
+        .hd-key{background:#edf5f0;padding:10px 12px;border-radius:12px;font-size:.82rem}
+        .hd-line{padding:10px 1px;border-bottom:1px solid #e5ece8}
+        .hd-track{margin:5px 0;height:11px;background:#edf1ef;display:flex;overflow:hidden;border-radius:6px}
+        .hd-track i+i{box-shadow:inset 1px 0 white}
+        .hd-nums{font-size:.77rem;color:#435e56}
+        .hd span i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px}
+        </style>""" + f'<div class="hd"><div class="hd-key">{legend}</div>{"".join(lines)}</div>')
+        st.caption(f"Selected year · {dates} meetings · Each bar counts household duties. Two duties on one date count twice.")
+        missed=[label(data,0,h) for h in ordered if h not in data["excluded"] and not counts[1][h]]
+        if missed:
+            st.caption("No study turn yet · "+", ".join(missed))
+        missed=[label(data,0,h) for h in ordered if not counts[2][h]]
+        if missed:
+            st.caption("No snack turn yet · "+", ".join(missed))
 
 
-@st.dialog("Roster rotation", width="large", on_dismiss="ignore")
-def rotation(user, data, year, upcoming, session, deleting):
-    if not rotation_content(user, data, year, upcoming, session, deleting):
-        dialog_actions()
+def distribution(data, meetings, changes):
+    """Compact chart for the Create roster preview."""
+    counts, ordered, _ = duty_counts(data, meetings, changes)
+    if not ordered:
+        return
+    peak = max(1, *(sum(c[h] for c in counts) for h in ordered))
+    legend = "".join(f'<span><i style="background:{color}"></i>{name}</span>' for name, color in DUTIES)
+    rows = ""
+    for h in ordered:
+        parts = "".join(
+            f'<span style="width:{100 * c[h] / peak:.2f}%" aria-label="{name} {c[h]}">'
+            f'<i style="background:{color}"></i>{c[h]}</span>'
+            for (name, color), c in zip(DUTIES, counts) if c[h])
+        rows += (f'<div class="rd-row"><div class="rd-name">{escape(label(data, 0, h))}'
+                 f'<b>{sum(c[h] for c in counts)}</b></div><div class="rd-bar">{parts}</div></div>')
+    st.html(f'<div class="rd-key">{legend}</div>{rows}')
 
 
-def rotation_content(user, data, year, upcoming, session, deleting):
-    require_permission(user, "manage_meetings")
-    prefix = f"rp_{year}_{session}_"
+def load_history(year, session):
+    """Read rotation history once per dialog session."""
     state = st.session_state
     if state.get("ro_plan_loaded") != session:
         try:
-            with st.spinner("Loading rotation rules…"):
+            with st.spinner("Loading…"):
                 state["ro_plan_history"] = planner.history(get_database(), year)
         except Exception:
             st.error("Could not read rotation history. Close the dialog and try again.")
-            return
+            return None
         state["ro_plan_loaded"] = session
-    saved, owned, revision = state["ro_plan_history"]
-    if not deleting:
-        return live_rotation(user,data,upcoming,prefix,saved,owned,revision,year)
+    return state["ro_plan_history"]
+
+
+def flip(key, default):
+    st.session_state[key] = not st.session_state.get(key, default)
+
+
+def plan_settings(data, dates, prefix, saved):
+    """Return (date range, households not leading, replace)."""
+    homes = sorted((h for h, v in data["homes"].items() if v["is_active"]),
+                   key=lambda h: label(data, 0, h).casefold())
+    with st.container(horizontal=True, horizontal_alignment="distribute",
+                      vertical_alignment="center"):
+        summary = st.empty()
+        with st.popover("Change", icon=":material/calendar_month:", width="content"):
+            span = st.date_input("Meeting dates", (dates[0], dates[-1]), min_value=dates[0],
+                                 max_value=dates[-1], format="DD/MM/YYYY", key=prefix + "dates")
+    if len(span) == 2:
+        a, b = span
+        summary.markdown(f"**{a.day} {a:%b %Y} – {b.day} {b:%b %Y}**")
+    else:
+        summary.markdown("**Choose an end date**")
+    skip = st.multiselect("Households not leading study", homes,
+                          default=[h for h in homes if h in data["excluded"]],
+                          format_func=lambda h: label(data, 0, h), key=prefix + "skip",
+                          placeholder="Select households not leading")
+    if saved.get("except") or saved.get("no_leads"):
+        st.caption("This year has older exceptions. Check the list above.")
+    replace = st.checkbox("Replace existing duties", key=prefix + "replace")
+    return span, skip, replace
+
+
+@st.dialog("Create roster", width="large", on_dismiss="ignore")
+def create_roster(user, data, year, upcoming, session):
+    require_permission(user, "manage_meetings")
+    state = st.session_state
+    prefix = f"rp_{year}_{session}_"
+    history = load_history(year, session)
+    if history is None:
+        dialog_actions()
+        return
+    saved, owned, revision = history
+    dates = sorted(date.fromisoformat(m["meeting_date"]) for m in upcoming)
+
+    def in_range(span):
+        if len(span) != 2:
+            return []
+        return sorted((m for m in upcoming
+                       if span[0].isoformat() <= m["meeting_date"] <= span[1].isoformat()
+                       and not pending_decision(m)), key=lambda m: m["meeting_date"])
+
+    # Step 1: a single card
+    if not state.get(prefix + "preview"):
+        with st.container(border=True):
+            st.caption("Share hosting, study and snacks across households.")
+            span, _, _ = plan_settings(data, dates, prefix, saved)
+            meetings = in_range(span)
+            if len(span) == 2 and not meetings:
+                st.caption("No confirmed meetings in these dates.")
+            dialog_actions("Preview", key=prefix + "go", disabled=not meetings,
+                           on_click=state.update, args=({prefix + "preview": True},))
+        return
+
+    # Step 2: collapsible settings | suggested roster | collapsible distribution
+    left_open = state.get(prefix + "left", False)
+    right_open = state.get(prefix + "right", True)
+    with st.container(key="roPlan"):
+        left, middle, right = st.columns(
+            [3 if left_open else 1, 4, 3 if right_open else 1], gap="small")
+        with left:
+            with st.container(key="roOpenLeft" if left_open else "roShutLeft"):
+                st.button("Settings" if left_open else "", key=prefix + "lbtn",
+                          icon=":material/left_panel_close:" if left_open else ":material/left_panel_open:",
+                          help="Hide settings" if left_open else "Show settings",
+                          type="tertiary", on_click=flip, args=(prefix + "left", False))
+                # Always rendered, so choices survive while the panel is collapsed.
+                with st.container(key="roShown" if left_open else "roHidden"):
+                    span, skip, replace = plan_settings(data, dates, prefix, saved)
+        meetings = in_range(span)
+        if meetings:
+            inactive = {h for h in data["excluded"]
+                        if not data["homes"].get(h, {}).get("is_active")}
+            excluded = set(skip) | inactive
+            rules = {"skip": sorted(excluded), "replace": replace}
+            changes, ownership, warnings = planner.plan(data, meetings, rules, owned, "plan")
+        with middle:
+            st.markdown("**Suggested roster**")
+            if not meetings:
+                st.info("Choose dates with confirmed meetings in Settings.")
+            else:
+                st.caption(f"{len(meetings)} meeting" + ("s" if len(meetings) != 1 else ""))
+                chosen = {m["meeting_id"] for m in meetings}
+                outside = [m["meeting_date"] for m in data["events"].values()
+                           if editable(m) and m["meeting_id"] not in chosen
+                           and any(lead_home(data, k) in excluded
+                                   for k in (current(m)[1], current(m)[3]) if k)]
+                if outside:
+                    st.warning("Also edit these dates, where an opted-out household still leads: "
+                               + ", ".join(sorted(outside)))
+                with st.container(height=420, border=False):
+                    for m in meetings:
+                        mid = m["meeting_id"]
+                        st.html(preview_card(data, mid, changes.get(mid, current(m))))
+                        for warning in warnings:
+                            if warning.startswith(m["meeting_date"]):
+                                st.warning(warning)
+        with right:
+            with st.container(key="roOpenRight" if right_open else "roShutRight"):
+                st.button("Distribution" if right_open else "", key=prefix + "rbtn",
+                          icon=":material/right_panel_close:" if right_open else ":material/right_panel_open:",
+                          help="Hide distribution" if right_open else "Show distribution",
+                          type="tertiary", on_click=flip, args=(prefix + "right", True))
+                if right_open and meetings:
+                    with st.container(height=420, border=False):
+                        distribution(data, meetings, changes)
+
+    if not meetings:
+        dialog_actions()
+    elif warnings or (not changes and excluded == data["excluded"]):
+        st.caption("Fix the highlighted dates in Roster first." if warnings
+                   else "This roster is up to date.")
+        dialog_actions("Save rotation", key=prefix + "off", disabled=True)
+    else:
+        confirmation(user, data, changes, "ROTATION",
+                     (year, rules, "plan", ownership, revision))
+
+
+@st.dialog("Clear roster", width="large", on_dismiss="ignore")
+def clear_roster(user, data, year, upcoming, session):
+    if not clear_content(user, data, year, upcoming, session):
+        dialog_actions()
+
+
+def clear_content(user, data, year, upcoming, session):
+    """Return True once the confirmation footer has been drawn."""
+    require_permission(user, "manage_meetings")
+    prefix = f"rp_{year}_{session}_"
+    history = load_history(year, session)
+    if history is None:
+        return
+    saved, owned, revision = history
     rules = dict(saved)
     dates = sorted(date.fromisoformat(m["meeting_date"]) for m in upcoming)
     a, b = st.columns(2)
@@ -622,16 +726,14 @@ def rotation_content(user, data, year, upcoming, session, deleting):
         return
     meetings = sorted((m for m in upcoming if start.isoformat() <= m["meeting_date"] <= end.isoformat()),
                       key=lambda m:m["meeting_date"])
-    mode = "plan"
-    if deleting:
-        scope = st.radio("Assignments to clear", ["Generated by this planner", "All assignments in range"],
-                         key=prefix+"scope")
-        mode = "generated" if scope.startswith("Generated") else "all"
-        if mode == "all":
-            st.warning("This clears hosts, study leads and snacks, including manual entries and imports. "
-                       "Meetings, notes and attendance stay in place.")
-        else:
-            st.caption("Keeps older rosters and meetings edited manually or imported after generation.")
+    scope = st.radio("Assignments to clear", ["Generated by this planner", "All assignments in range"],
+                     key=prefix+"scope")
+    mode = "generated" if scope.startswith("Generated") else "all"
+    if mode == "all":
+        st.warning("This clears hosts, study household and snacks, including manual entries and imports. "
+                   "Meetings, notes and attendance stay in place.")
+    else:
+        st.caption("Keeps older rosters and meetings edited manually or imported after generation.")
     if not meetings:
         st.info("No eligible meetings in this range.")
         return
@@ -644,11 +746,10 @@ def rotation_content(user, data, year, upcoming, session, deleting):
         with st.expander(f"Open duties in {len(warnings)} meetings"):
             for warning in warnings:
                 st.caption(warning)
-    if not changes and (deleting or rules == saved):
-        st.info("No matching assignments to clear." if deleting else "The roster already matches these rules.")
+    if not changes:
+        st.info("No matching assignments to clear.")
         return
-    context = (year, rules, mode, ownership, revision)
-    confirmation(user, data, changes, "CLEAR" if deleting else "ROTATION", context)
+    confirmation(user, data, changes, "CLEAR", (year, rules, mode, ownership, revision))
     return True
 
 
@@ -662,8 +763,8 @@ def upload(user,data,year,upcoming):
                        mime="text/csv", on_click="ignore", key=f"ro_template_{year}",
                        icon=":material/download:", width="content", type="tertiary")
     with st.expander("How to fill in the template"):
-        st.write("Keep the original column headings. Use adult first names for study leads "
-                 "and household names for hosts and snacks. Each household needs an active "
+        st.write("Keep the original column headings. Use household names for every duty, "
+                 "including the study lead and two different snack households. Each household needs an active "
                  "adult. Hosts must have agreed to host.")
     file = st.file_uploader("Select an existing Excel or CSV plan",type=["xlsx","csv"],
                             key=f"ro_file_{year}_{st.session_state.get('ro_imported',0)}")
@@ -722,16 +823,18 @@ def panel(user,data):
         for name,tab in zip(names,st.tabs(names,key="ro_tabs")):
             with tab:
                 if name=="Roster":
+                    if has_permission(user,"manage_meetings"):
+                        duty_chart(data,items)
                     edit_mid = show_list(data,items,user)
                 elif not upcoming:
                     st.info("No upcoming scheduled meetings. Check Meeting Schedule.")
                 elif name=="Assign":
-                    intro("Who’s doing what", "Choose a meeting to add or update the host, study leads and snacks.")
+                    intro("Who’s doing what", "Choose a meeting to add or update the host, study household and snacks.")
                     if st.button("Add roster", icon=":material/add:", type="primary", key="ro_manual_open"):
                         dialog = "MANUAL"
                 elif name=="Rotation":
-                    intro("Roster rotation", "Set yearly rules, preview changes or clear upcoming assignments.")
-                    if st.button("Plan or edit rotation", icon=":material/tune:", type="primary", key="ro_rotation_open"):
+                    intro("Create roster", "Share duties across households.")
+                    if st.button("Create roster", icon=":material/add:", type="primary", key="ro_rotation_open"):
                         dialog = "ROTATION"
                     if st.button("Clear roster", icon=":material/delete_outline:", type="tertiary", key="ro_clear_open"):
                         dialog = "CLEAR"
@@ -751,7 +854,8 @@ def panel(user,data):
         else:
             session = st.session_state.get("ro_plan_session", 0) + 1
             st.session_state["ro_plan_session"] = session
-            rotation(user, data, year, upcoming, session, dialog == "CLEAR")
+            open_dialog = create_roster if dialog == "ROTATION" else clear_roster
+            open_dialog(user, data, year, upcoming, session)
 
 
 def render(user,slot):

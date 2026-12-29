@@ -16,9 +16,11 @@ LOCK = Lock()
 
 def can_edit(user, meeting):
     uid = user.get("user_id")
+    hid = user.get("household_id")
     return has_permission(user, "manage_reflections") or (
         has_permission(user, "view_reflections") and bool(uid)
-        and uid in (meeting.get("leader_user_id"), meeting.get("co_leader_user_id"))
+        and (uid in (meeting.get("leader_user_id"), meeting.get("co_leader_user_id"))
+             or (bool(hid) and meeting.get("leader_user_id") == "HH:"+hid))
     )
 
 

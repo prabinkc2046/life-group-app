@@ -200,7 +200,7 @@ def _delete_record(actor, snapshot, mode, hid, uid):
         rows = item.get("values", [])
         if not rows or fields[0] not in rows[0]:
             raise ValueError("Check the meeting and attendance sheet headers before deleting.")
-        if any(target in row for row in rows[1:]):
+        if any(target in row or (not member and "HH:"+target in row) for row in rows[1:]):
             raise ValueError(f"This record is linked to {name} data. Remove upcoming assignments first. "
                              "For historical records, turn off Active and save instead.")
     people, homes = read(db, actor)

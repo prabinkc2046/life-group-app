@@ -1,5 +1,5 @@
 """Roster assignments. Preserve the original 12 columns and extend Meetings on first save."""
-from collections import Counter
+import json
 import re
 from datetime import datetime
 from modules.database import get_database
@@ -8,10 +8,31 @@ from modules.members import FIELDS, records
 from modules.schedule import MEETING, ZONE, rows, events, patch, today
 
 EXTRA = ["co_leader_user_id","second_food_household_id","roster_notes"]
-DUTIES = ("Host", "Leader", "Food", "Co-leader", "Second food household", "Notes")
+DUTIES = ("Host", "Study household", "Snacks 1", "Previous second lead", "Snacks 2", "Notes")
 ROLE = (0,1,2,1,2)
 KEYS = ("host_household_id", "leader_user_id", "food_household_id",*EXTRA)
 ADULTS = ("Admin", "Editor", "Member")
+
+
+def preferences(log, people):
+    latest = {}
+    for row in reversed(log):
+        if len(row)>=7 and row[3]=="HOUSEHOLD_STUDY_OPTOUT":
+            return set(json.loads(row[6]))
+        if len(row)>=7 and row[3]=="ROTATION_RULES" and row[5] not in latest:
+            latest[row[5]]=json.loads(row[6])
+    # Start conservatively until an editor reviews earlier exemptions.
+    skipped=set()
+    for old in latest.values():
+        skipped.update(old.get("except",[]))
+        skipped.update(people[k]["household_id"] for k in old.get("no_leads",[]) if k in people)
+    return skipped-{""}
+
+
+def lead_home(data, value):
+    if value.startswith("HH:"):
+        return value[3:]
+    return data["people"].get(value,{}).get("household_id") or value
 
 
 def read(db, actor):
@@ -41,7 +62,10 @@ def read(db, actor):
     if actor["role"]=="Member":
         for item in meetings.values():
             item["roster_notes"] = ""
-    return dict(events=meetings,people=people,homes=homes,away=away,extended=extended)
+    excluded = set()
+    if actor["role"] in ("Editor","Admin"):
+        excluded = preferences(db.worksheet("Audit_Log").get("A2:G"),people)
+    return dict(events=meetings,people=people,homes=homes,away=away,extended=extended,excluded=excluded)
 
 
 def editable(m):
@@ -75,7 +99,7 @@ def options(data, mid, note=None):
     adults = {k:p for k,p in data["people"].items() if p["role"] in ADULTS and p["is_active"]
               and k not in missing and (mid,k) not in data["away"]}
     food = {p["household_id"] for p in adults.values() if homes.get(p["household_id"],{}).get("is_active")}
-    return ({h for h in food if homes[h]["can_host"]},set(adults),food)
+    return ({h for h in food if homes[h]["can_host"]},{"HH:"+h for h in food-data.get("excluded",set())},food)
 
 
 def label(data, i, key):
@@ -84,22 +108,12 @@ def label(data, i, key):
     i = ROLE[i]
     if not key:
         return "Unassigned"
-    if i!=1:
-        return data["homes"].get(key,{}).get("display_name","Unknown household")
-    p = data["people"].get(key)
-    if not p:
-        return "Unknown leader"
-    name = p["first_name"]
-    same = [u for u in data["people"].values() if u["first_name"].casefold()==name.casefold()]
-    if len(same)>1:
-        name += " · "+label(data,0,p["household_id"])
-        if sum(u["household_id"]==p["household_id"] for u in same)>1:
-            name += " · "+key[-6:]
-    return name
+    hid = lead_home(data,key) if i==1 else key
+    return data["homes"].get(hid,{}).get("display_name","Unknown household")
 
 
 def household(data,i,key):
-    return data["people"].get(key,{}).get("household_id") if ROLE[i]==1 else key
+    return lead_home(data,key) if ROLE[i]==1 else key
 
 
 def issues(data, m, assignments):
@@ -108,11 +122,12 @@ def issues(data, m, assignments):
     pools = options(data,m["meeting_id"],assignments[5])
     errors = [f"{DUTIES[i]} is unavailable or ineligible" for i,k in enumerate(assignments[:5])
               if k and k not in pools[ROLE[i]]]
-    for primary,extra in [(1,3),(2,4)]:
-        if assignments[extra] and not assignments[primary]:
-            errors.append(f"Select {DUTIES[primary]} first.")
-        if assignments[extra] and assignments[extra]==assignments[primary]:
-            errors.append(f"Duplicate {DUTIES[primary]} assignment.")
+    if assignments[3]:
+        errors.append("Choose one household to lead the study.")
+    if not all(assignments[i] for i in (0,1,2,4)):
+        errors.append("Choose a host, a study household and two snack households.")
+    elif assignments[2]==assignments[4]:
+        errors.append("Choose two different snack households.")
     if len(assignments[5])>1000:
         errors.append("Limit roster notes to 1,000 characters.")
     return errors
@@ -126,36 +141,6 @@ def overlap(data, values):
 def pending_decision(m):
     note = m.get("roster_notes","").casefold()
     return any(word in note for word in ("undecided","tentative","tbc","to be confirmed"))
-
-
-def suggest(data, year, selected, co=False, second=True):
-    active = [m for m in events(data,year) if m["status"]=="Scheduled"]
-    counts = Counter((ROLE[i],k) for m in active for i,k in enumerate(current(m)[:5]) if k)
-    last,changes = {},{}
-    for m in active:
-        mid = m["meeting_id"]
-        values = list(current(m))
-        if mid in selected and editable(m) and not pending_decision(m):
-            pools = options(data,mid)
-            used = {household(data,i,k) for i,k in enumerate(values[:5]) if k}
-            order = sorted(range(3),key=lambda i:len(pools[i])) + ([3] if co else []) + ([4] if second else [])
-            for i in order:
-                role = ROLE[i]
-                pool = pools[role]-{v for j,v in enumerate(values[:5]) if ROLE[j]==role}
-                if values[i] or not pool:
-                    continue
-                def score(k):
-                    return (household(data,i,k) in used,counts[role,k],last.get((role,k),""),k)
-                choice = min(pool,key=score)
-                values[i] = choice
-                used.add(household(data,i,choice))
-                counts[role,choice] += 1
-            if tuple(values)!=current(m):
-                changes[mid] = tuple(values)
-        for i,k in enumerate(values[:5]):
-            if k:
-                last[ROLE[i],k] = m["meeting_date"]
-    return changes
 
 
 def commit(actor, snapshot, changes, source):

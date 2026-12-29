@@ -1,4 +1,5 @@
 """Member dashboard for the Brisbane life group."""
+from modules.roster import lead_home
 from datetime import date, timedelta
 from html import escape
 
@@ -58,8 +59,8 @@ TABS = ('<nav class="lg-tabs" aria-label="Jump to">'
         '<a href="#weekly-worship">🎵 Worship</a>'
         '<a href="#discussion">📖 Discussion</a></nav>')
 
-ROLE_TEXT = {"Lead": "You’re leading", "Co-lead": "You’re co-leading",
-             "Host": "You’re hosting", "Bring food": "You’re bringing food"}
+ROLE_TEXT = {"Lead": "Your household leads", "Co-lead": "You’re co-leading",
+             "Host": "You’re hosting", "Bring food": "Your household brings snacks"}
 
 
 def cue(width):
@@ -119,12 +120,10 @@ def skeleton(slot, loading=True, *, flags=None):
     return fields
 
 
-def duties(m, uid, hid):
+def duties(m, uid, hid, data):
     roles = []
-    if uid == m["leader_user_id"]:
+    if hid and any(lead_home(data,m[k])==hid for k in ("leader_user_id","co_leader_user_id") if m.get(k)):
         roles.append("Lead")
-    if uid == m.get("co_leader_user_id"):
-        roles.append("Co-lead")
     if hid and hid == m["host_household_id"]:
         roles.append("Host")
     if hid and hid in (m["food_household_id"], m.get("second_food_household_id")):
@@ -139,7 +138,8 @@ def names(data, m):
                   for k in keys if m.get(k)]
         return [escape(v) for v in values] or ["To confirm"]
     return (labels("homes","display_name",["host_household_id"])[0],
-            " & ".join(labels("people","first_name",["leader_user_id","co_leader_user_id"])),
+            " · ".join(dict.fromkeys(escape(data["homes"].get(lead_home(data,m[k]),{}).get("display_name") or "To confirm")
+                 for k in ("leader_user_id","co_leader_user_id") if m.get(k))) or "To confirm",
             labels("homes","display_name",["food_household_id","second_food_household_id"]))
 
 
@@ -236,7 +236,7 @@ def plans(data,user,items,saturday,flags):
         weeks = (day-saturday).days//7
         when = "This week" if weeks==0 else "Next week" if weeks==1 else f"In {weeks} weeks"
         stamp = f'<div><b>{day:%d %b}</b><small>{when}</small></div>'
-        roles = duties(m,uid,hid)
+        roles = duties(m,uid,hid,data)
         if roles:
             pills = "".join(f'<span class="lg-pill">{ROLE_TEXT[role]}</span>' for role in roles)
             mine.append(f'<div class="lg-row">{stamp}<div>{pills}</div></div>')
