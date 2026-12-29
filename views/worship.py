@@ -68,18 +68,47 @@ padding-top:10px;padding-bottom:10px;font-weight:650}
 .ww-artist{font-size:14px}
 .ww-part{padding-left:8px;padding-right:4px}
 }
+.st-key-wwPlanner{background:#fff;border:1px solid #d8e7df!important;border-radius:18px!important;
+padding:clamp(14px,2vw,24px)!important;box-shadow:0 3px 14px #123f3206}
+.wwPrompt{color:#16493b;font-size:1.06rem;font-weight:650;line-height:1.45;margin-bottom:3px}
+.st-key-wwPlanner [data-testid="stSelectbox"] label p{font-weight:650!important;color:#285246}
+.st-key-wwPlanner [data-baseweb="select"]>div{min-height:48px;background:#f3f8f5!important;
+border:1px solid #b5cfc2!important;border-radius:12px!important}
+.st-key-wwPlanner [data-baseweb="select"]:focus-within>div{box-shadow:0 0 0 3px #22715424}
+.st-key-wwPlanner .st-key-wwAdd button{background:#155d49!important;color:#fff!important;
+min-height:48px!important;padding:10px 22px!important;font:700 16px/1.3 system-ui!important;
+border-radius:12px!important;box-shadow:0 2px 5px #14554020!important}
+.st-key-wwPlanner .st-key-wwAdd button:hover{background:#0d4939!important}
+.st-key-wwPlanner .st-key-wwAdd button *{color:white!important}
+.st-key-wwPlanner .st-key-wwRemove button,.st-key-wwPlanner .st-key-wwKeep button{min-height:44px!important}
+.wwBlank{display:flex;align-items:center;gap:16px;background:#eff6f1;border-radius:16px;
+padding:clamp(14px,2vw,22px);color:#194839;line-height:1.45}
+.wwBlank>div:last-child>div{font-size:.92rem;color:#506c61;margin-top:3px}
+.wwDay{flex:0 0 54px;text-align:center;background:white;border:1px solid #d9e7df;
+border-radius:12px;overflow:hidden}
+.wwDay span{display:block;background:#195a48;color:white;text-transform:uppercase;
+font-size:.71rem;letter-spacing:.09em;font-weight:700;padding:3px}
+.wwDay strong{font-size:1.25rem;line-height:1.7}
+@media(max-width:760px){
+.st-key-wwPlanner [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]){flex-wrap:wrap!important;gap:4px!important}
+.st-key-wwPlanner [data-testid="stColumn"]{flex:1 1 100%!important;width:100%!important;min-width:0!important}
+.st-key-wwTools .st-key-wwAdd,.st-key-wwTools .st-key-wwAdd button,
+.st-key-wwTools [data-testid="stHorizontalBlock"]>div:has(.st-key-wwAdd){width:100%!important;flex-basis:100%!important}
+.st-key-wwPlanner [data-baseweb="select"]>div{font-size:.92rem!important}
+.wwBlank{gap:10px}
+}
 </style>"""
 
 def skeleton(slot, loading=True):
     with slot.container():
         st.html(STYLE + """<div class="sc-head"><small>MAIN MENU / WORSHIP</small>
-        <h1>Weekly worship</h1><p>Choose a gathering to see the song and practise together.</p></div>""")
+        <h1>Weekly worship</h1></div>""")
         field = st.empty()
         if not loading:
             return field
-        field.html("""<div class="sc-panel" aria-busy="true">Meeting · Brisbane time
-        <div class="sc-line" style="width:45%;margin:16px 0 32px"></div>Song
-        <div class="sc-line" style="width:100%;height:145px;margin:16px 0"></div></div>""")
+        field.html("""<div class="sc-panel" aria-busy="true">Meeting date
+        <div class="sc-line" style="width:100%;height:48px;margin:14px 0"></div>
+        <div class="sc-line" style="width:45%;height:15px;margin:10px 0"></div></div>""")
     return field
 
 
@@ -136,22 +165,69 @@ def dashboard_card(field, mid):
 
 @st.fragment
 def panel(user, meetings, songs):
+    can_edit = has_permission(user, "manage_worship")
+    ids = sorted(meetings, key=lambda k: (meetings[k]["meeting_date"], meetings[k]["meeting_time"]))
+
+    def day(mid):
+        return date.fromisoformat(meetings[mid]["meeting_date"])
+
     def label(mid):
-        m = meetings[mid]
-        return date.fromisoformat(m["meeting_date"]).strftime("%A, %d %B %Y")+" · "+fmt(m["meeting_time"])
-    ids = sorted(meetings, key=lambda k: meetings[k]["meeting_date"])
+        return f"{day(mid):%A, %d %B %Y} · {fmt(meetings[mid]['meeting_time'])}"
+
+    def has_lyrics(mid):
+        return bool(str((songs.get(mid) or {}).get("lyrics") or "").strip())
+
+    def option(mid):
+        short = f"{day(mid):%a %d %b %Y}"
+        status = "Lyrics ready" if has_lyrics(mid) else "No lyrics"
+        return f"{short} · {status}"
+
+    # Keep the meeting stable when a save changes the dropdown's status text.
     if st.session_state.get("song_meeting") not in ids:
         st.session_state.song_meeting = ids[0]
-    mid = st.selectbox("Meeting · Brisbane time", ids, format_func=label, key="song_meeting")
-    song = songs.get(mid,{})
+    def choose():
+        st.session_state.song_meeting = st.session_state.wwDatePicker
+
     notice = st.session_state.pop("_ww_notice", None)
     if notice:
         st.toast(notice[0], icon=notice[1])
 
-    def actions():
-        lyrics_editor.render(user, meetings[mid], songs.get(mid), label(mid))
+    with st.container(key="wwPlanner", border=True, gap="small"):
+        st.html('<div class="wwPrompt">' + (
+            "Choose a date, then add or edit the lyrics." if can_edit
+            else "Choose a date to see the song and lyrics."
+        ) + '</div>')
+        if can_edit:
+            picker, tools = st.columns([1.25, 1], gap="small", vertical_alignment="center")
+        else:
+            picker = st.container()
 
-    show(song, editor=actions if has_permission(user, "manage_worship") else None)
+        with picker:
+            st.session_state.wwDatePicker = st.session_state.song_meeting
+            mid = st.selectbox("Meeting date", ids, key="wwDatePicker", on_change=choose,
+                               format_func=option)
+            st.caption(f"{fmt(meetings[mid]['meeting_time'])} · Brisbane time")
+
+        song = songs.get(mid) or {}
+        ready = has_lyrics(mid)
+        if can_edit:
+            with tools:
+                with st.container(key="wwTools", horizontal=True, vertical_alignment="center", gap="small"):
+                    lyrics_editor.render(user, meetings[mid], songs.get(mid), label(mid))
+        else:
+            st.caption("To add or change lyrics, ask your group admin for worship editing access.")
+
+    if not song.get("title"):
+        if ready:
+            lyrics_reader.render(song.get("lyrics"), compact=False)
+        else:
+            message = ("Add lyrics to enter the song title, lyrics and an optional practice link."
+                       if can_edit else "The song will appear here when your group adds it.")
+            st.html(f'<div class="wwBlank"><div class="wwDay"><span>{day(mid):%b}</span>'
+                    f'<strong>{day(mid).day}</strong></div><div><strong>No song yet for {day(mid):%A, %d %B}</strong>'
+                    f'<div>{message}</div></div></div>')
+        return
+    show(song)
 
 
 def render(user,slot,field):
@@ -168,7 +244,7 @@ def render(user,slot,field):
         field.error("Could not load worship. Check Google Sheets and select Refresh.")
         return
     if not meetings:
-        field.info("No upcoming gatherings scheduled.")
+        field.info("No upcoming meetings. Ask an admin to schedule a meeting before adding lyrics.")
         return
     with field.container(key="wwReader"):
         panel(user,meetings,songs)
