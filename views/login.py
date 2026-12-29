@@ -131,7 +131,7 @@ def _application(state):
     with st.form("joinApplication", border=False, enter_to_submit=False):
         first = st.text_input("First name", max_chars=60, placeholder="Type your first name only")
         household = st.text_input("Household name", max_chars=120,
-                                  placeholder="Type a household name, e.g. Prabin & Jerry",
+                                  placeholder="Type a household name, e.g. Prabin & Rach",
                                   help="Use first names only. Couples can enter the same household name.")
         code = st.text_input("Invitation code", type="password", max_chars=40,
                              placeholder="Code from your group admin")
