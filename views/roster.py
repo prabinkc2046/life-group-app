@@ -11,7 +11,7 @@ from modules.database import get_database
 from modules.schedule import events, today
 from modules.roster import (pending_decision, ROLE, read, current, editable, label, options, issues,
                             household, overlap, lead_home, commit)
-from modules.roster_import import COLUMNS, columns_for, clean, decode, review, csv_template
+from views import roster_bulk_upload
 from views.meeting_schedule import CSS, fmt
 
 HEIGHT = 680
@@ -53,7 +53,6 @@ padding:7px 0;border-top:1px solid #edf2ee;font-size:.91rem}
 .rp-review span,.rp-review del{color:#61736c;font-weight:400}
 .rp-review del{display:block;font-size:.84rem}
 @media(max-width:640px){.ro-duties>.ro-duty:last-child{grid-column:1/-1}}
-@keyframes rpSpin{to{transform:rotate(360deg)}}
 .st-key-sc_panel [data-testid="stDownloadButton"] button{width:fit-content!important;
 min-width:0!important;background:transparent!important;color:#185c4a!important;border:0!important}
 .st-key-sc_panel [data-testid="stDownloadButton"] button:hover{background:#edf5ef!important}
@@ -294,7 +293,6 @@ _cancel_bridge = st.components.v2.component(
 
 
 def roster_cancelled():
-    st.session_state["_ro_dismissed"] = True
     for source in ("MANUAL", "ROTATION", "CLEAR"):
         st.session_state.pop("ro_review_" + source, None)
 
@@ -360,15 +358,9 @@ def confirmation(user, data, changes, source, context=None):
         position:relative!important;pointer-events:none!important;
     }}
     .st-key-{key} button > * {{opacity:0!important}}
-    .st-key-{key} button::before {{
-        content:"";position:absolute;top:50%;left:calc(50% - 39px);
-        width:15px;height:15px;box-sizing:border-box;margin-top:-7.5px;
-        border:2px solid currentColor;border-right-color:transparent;
-        border-radius:50%;animation:rpSpin .75s linear infinite;
-    }}
     .st-key-{key} button::after {{
         content:"Saving…";position:absolute;left:50%;top:50%;
-        transform:translate(-34%,-50%);font-size:.9rem;white-space:nowrap;
+        transform:translate(-50%,-50%);font-size:.9rem;white-space:nowrap;
     }}
     </style>
     <span role="status" style="position:absolute;clip-path:inset(50%);width:1px;height:1px">Saving…</span>
@@ -757,52 +749,6 @@ def intro(title, description):
     st.html(f'<div class="rp-intro"><b>{escape(title)}</b><div>{escape(description)}</div></div>')
 
 
-def upload(user,data,year,upcoming):
-    intro("Import a roster", "Use an existing CSV or Excel file. Blank cells keep current assignments.")
-    st.download_button("CSV template", csv_template(upcoming), f"Roster-{year}.csv",
-                       mime="text/csv", on_click="ignore", key=f"ro_template_{year}",
-                       icon=":material/download:", width="content", type="tertiary")
-    with st.expander("How to fill in the template"):
-        st.write("Keep the original column headings. Use household names for every duty, "
-                 "including the study lead and two different snack households. Each household needs an active "
-                 "adult. Hosts must have agreed to host.")
-    file = st.file_uploader("Select an existing Excel or CSV plan",type=["xlsx","csv"],
-                            key=f"ro_file_{year}_{st.session_state.get('ro_imported',0)}")
-    if not file:
-        return
-    raw = file.getvalue()
-    excel = file.name.lower().endswith(".xlsx")
-    prefix = sha256(raw).hexdigest()[:12]
-    try:
-        sheet = None
-        if excel:
-            sheets = decode(raw,True)
-            sheet = sheets[0] if len(sheets)==1 else st.selectbox("Worksheet",sheets,key=prefix+"_sheet")
-        lines = decode(raw,excel,sheet)
-    except ImportError:
-        st.error("Install openpyxl or export your plan as CSV.")
-        return
-    except Exception:
-        st.error("Cannot read this file. Use a plain XLSX or UTF-8 CSV under 5 MB, 1,000 rows and 80 columns.")
-        return
-    prefix += str(sheet)
-    try:
-        columns = columns_for(lines[0])
-    except ValueError as exc:
-        st.error(str(exc))
-        return
-    ignored = [str(name) for j,name in enumerate(lines[0]) if j not in columns and clean(name)]
-    if ignored:
-        st.warning("Columns skipped · " + ", ".join(ignored))
-    overwrite = st.checkbox("Replace existing assignments where the file has a value",key=prefix+"_replace")
-    changes,errors = review(data,year,lines,1,columns,overwrite)
-    if errors:
-        st.error("Nothing imported. Correct these items and upload again.")
-        st.text("\n".join(errors))
-        return
-    return confirmation(user,data,changes,"IMPORT")
-
-
 @st.fragment
 def panel(user,data):
     years = sorted({int(m["cycle_year"]) for m in data["events"].values()})
@@ -839,7 +785,7 @@ def panel(user,data):
                     if st.button("Clear roster", icon=":material/delete_outline:", type="tertiary", key="ro_clear_open"):
                         dialog = "CLEAR"
                 else:
-                    upload(user,data,year,upcoming)
+                    roster_bulk_upload.render(user, data, year, upcoming, confirm=confirmation)
     if edit_mid is not None:
         st.session_state.pop("ro_review_MANUAL", None)
         session = st.session_state.get("ro_edit_session", 0) + 1
@@ -860,8 +806,6 @@ def panel(user,data):
 
 def render(user,slot):
     require_permission(user,"view_roster")
-    if st.session_state.pop("_ro_dismissed", False):
-        skeleton(slot)
     saved = st.session_state.pop("ro_saved", None)
     if saved:
         st.toast(saved, icon="✅")
