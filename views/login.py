@@ -1,7 +1,6 @@
 """Google sign-in and private membership requests."""
 from html import escape
-from datetime import datetime
-from zoneinfo import ZoneInfo
+import re
 from modules.database import get_user_by_email
 import streamlit as st
 from modules.authentication import login, sign_out_button
@@ -124,15 +123,15 @@ def checking(email):
     return area
 
 
-def _time():
-    return datetime.now(ZoneInfo("Australia/Brisbane")).strftime("%I:%M:%S %p").lstrip("0")
+def _household_name(value):
+    return re.sub(r"\s*(?:\band\b|&)\s*", " & ", value.strip(), flags=re.IGNORECASE).strip()
 
 
 def _application(state):
     with st.form("joinApplication", border=False, enter_to_submit=False):
-        first = st.text_input("First name", max_chars=60, placeholder="Rachel")
+        first = st.text_input("First name", max_chars=60, placeholder="Type your first name only")
         household = st.text_input("Household name", max_chars=120,
-                                  placeholder="Rachel & Prabin, or just Rachel",
+                                  placeholder="Type a household name, e.g. Prabin & Jerry",
                                   help="Use first names only. Couples can enter the same household name.")
         code = st.text_input("Invitation code", type="password", max_chars=40,
                              placeholder="Code from your group admin")
@@ -140,13 +139,13 @@ def _application(state):
         if action.form_submit_button("Submit request", type="primary", width="stretch"):
             action.html('<div class="join-check" role="status">Submitting…</div>')
             try:
-                requests.submit_request(first, household, code)
+                requests.submit_request(first, _household_name(household), code)
             except (ValueError, PermissionError) as exc:
                 st.toast(str(exc), icon="⚠️")
             except Exception:
                 st.toast("Submission unconfirmed. Check your status before retrying.", icon="⚠️")
             else:
-                state.update(status="Pending", checked=_time(), error="")
+                state.update(status="Pending", error="")
             st.rerun(scope="fragment")
 
 
@@ -186,7 +185,7 @@ def _request_panel(email, state):
             if get_user_by_email(email) is not None:
                 st.rerun()
             record = requests.my_request()
-            state.update(status=record["status"] if record else None, checked=_time(), error="")
+            state.update(status=record["status"] if record else None, error="")
         except Exception:
             state["error"] = "Couldn’t refresh. Please try again."
         st.rerun(scope="fragment")
@@ -195,7 +194,7 @@ def _request_panel(email, state):
     else:
         label = {"Pending":"Still awaiting approval", "Rejected":"Request declined",
                  "Approved":"Approved", None:"No pending request"}.get(status, "")
-        feedback.html(f'<div class="join-time" role="status">{label} · {state["checked"]} Brisbane</div>')
+        feedback.html(f'<div class="join-time" role="status">{label}</div>')
 
 
 def render_request(email, loading=None):
@@ -211,5 +210,5 @@ def render_request(email, loading=None):
     with st.container(key="lgRequest"):
         st.html(STYLE)
         st.html(_identity(email))
-        _request_panel(email, dict(status=status, checked=_time(), error=""))
+        _request_panel(email, dict(status=status, error=""))
         sign_out_button("joinSignOut")
