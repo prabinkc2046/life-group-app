@@ -16,13 +16,36 @@ def _snapshot(db, actor):
     return people, homes, pending
 
 
-def queue(actor):
-    _, homes, pending = _snapshot(get_database(), actor)
-    return pending, {k: h for k, h in homes.items() if h["is_active"]}
+def home_key(value):
+    return tuple(sorted(" ".join(part.split()) for part in
+                        re.split(r"\s*(?:&|\band\b|/)\s*",value.casefold()) if part.strip()))
+
+
+def queue(actor, *, directory=False):
+    people, homes, pending = _snapshot(get_database(), actor)
+    result = pending, {k:h for k,h in homes.items() if h["is_active"]}
+    if directory:
+        return (*result, people)
+    return result
+
+
+def match_member(people, hid, first):
+    matches = [p for p in people.values() if p["household_id"] == hid
+               and p["first_name"].strip().casefold() == first.strip().casefold()]
+    if not matches:
+        return None
+    if len(matches) > 1:
+        raise ValueError("Several people share this first name. Resolve the duplicate in Households & Members first.")
+    person = matches[0]
+    if person["email"].strip():
+        raise ValueError("This member already has an email. Check their account in Households & Members.")
+    if not person["is_active"] or person["role"] != "Member":
+        raise ValueError("Only active members with a blank email can be linked here. Check Households & Members.")
+    return person
 
 
 def decide(actor, original, decision, *, first="", household=None, new_name="",
-           role="Member", family=False, elevated=False):
+           role="Member", family=False, elevated=False, link=None):
     if decision not in ("Approved", "Rejected"):
         raise ValueError("Choose a decision.")
     with invitations.LOCK:
@@ -47,10 +70,10 @@ def decide(actor, original, decision, *, first="", household=None, new_name="",
             if role not in ("Member", "Editor", "Admin") or (role != "Member" and not elevated):
                 raise ValueError("Confirm the selected elevated permissions.")
             assigned = role
-            uid = generate_id("USR")
+            uid = generate_id("USR") if link is None else ""
             if household is None:
                 name = validate_display_name(new_name.strip())
-                if any(name.casefold() == h["display_name"].strip().casefold() for h in homes.values()):
+                if any(home_key(name) == home_key(h["display_name"]) for h in homes.values()):
                     raise ValueError("That household already exists. Select it or check inactive households.")
                 hid = generate_id("HH")
                 changes.append(append_request(db.worksheet("Households"),
@@ -59,11 +82,19 @@ def decide(actor, original, decision, *, first="", household=None, new_name="",
                 hid = household["household_id"]
                 if not household["is_active"] or household != homes.get(hid):
                     raise ValueError("Household changed. Refresh and check the selection.")
-            changes.append(append_request(db.worksheet("Users"),
-                [uid, first, email, role, hid, True, bool(family), stamp, stamp]))
+            existing = match_member(people, hid, first)
+            if existing is not None or link is not None:
+                if not existing or not link or existing != link or household is None:
+                    raise ValueError("Member details changed. Refresh and confirm the existing member before approving.")
+                uid = existing["user_id"]
+                assigned = existing["role"]
+                changes.append(patch(db.worksheet("Users"),existing["_row"],2,[email]))
+            else:
+                changes.append(append_request(db.worksheet("Users"),
+                    [uid, first, email, role, hid, True, bool(family), stamp, stamp]))
         changes.append(patch(db.worksheet(applications.TAB), row["_row"], 5,
                              [decision, row["submitted_at"], actor["user_id"], stamp, hid, uid, assigned]))
         changes.append(append_request(db.worksheet("Audit_Log"),
             [generate_id("LOG"), stamp, actor["user_id"], "MEMBERSHIP_" + decision.upper(),
-             applications.TAB, rid, f"{decision} {uid} {hid} {assigned}".strip()]))
+             applications.TAB, rid, ("Linked existing member " if link is not None else "") + f"{decision} {uid} {hid} {assigned}".strip()]))
         db.batch_update({"requests": changes})
