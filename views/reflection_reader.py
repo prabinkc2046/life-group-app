@@ -1,4 +1,4 @@
-"""Published guide only. No database or AI calls."""
+"""Published study only. No database or AI calls."""
 from html import escape
 from modules.reflection_format import read_blocks
 
@@ -101,7 +101,7 @@ def _compact(questions, reflections):
 def show(record, compact=False, *, actions=None):
     topic, passage, questions, reflections = content(record or {})
     if not (questions or reflections):
-        st.html('<div class="rf-empty">No guide has been published for this meeting yet.</div>')
+        st.html('<div class="rf-empty">No study has been published for this meeting yet.</div>')
         if actions:
             actions()
         return
@@ -113,7 +113,7 @@ def show(record, compact=False, *, actions=None):
         st.html(f'<div class="rf {"rf-small" if compact else ""}"><div class="rf-cover">'
                 f'<div class="rf-tag">Bible study</div>{title}{verse}</div></div>')
     if compact:
-        with st.expander("Read the guide", icon=":material/menu_book:"):
+        with st.expander("Read the study", icon=":material/menu_book:"):
             _compact(questions, reflections)
         return
     with st.container(horizontal=True, vertical_alignment="center", gap="small"):
