@@ -2,6 +2,7 @@
 from modules.roster import lead_home
 from datetime import date, timedelta
 from html import escape
+from urllib.parse import urlencode
 
 import streamlit as st
 from modules import page_cache, settings as features
@@ -15,6 +16,13 @@ from modules import worship as songs, reflections as guides
 
 STYLE = CSS + """
 <style>
+.lg-grid a.lg-directions,.lg-row a.lg-directions{display:flex;align-items:center;
+ gap:6px;width:fit-content;max-width:100%;min-height:44px;font-size:15px;
+ line-height:1.4;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
+.lg-grid a.lg-directions{color:white!important}
+.lg-row a.lg-directions{color:#166049!important}
+.lg-directions:after{content:"↗";text-decoration:none}
+.lg-directions:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .lg-hero{background:radial-gradient(circle at 95% 0%,#357864,transparent 48%),#124b3d;
  color:white;border-radius:20px;padding:24px;margin:12px 0 16px}
 .lg-hero small{display:inline-block;letter-spacing:.1em;font-weight:700;color:#103f34;
@@ -143,7 +151,44 @@ def names(data, m):
             labels("homes","display_name",["food_household_id","second_food_household_id"]))
 
 
+def _host_addresses(rows, data):
+    """Keep only approved submissions from active members of scheduled hosts."""
+    if not rows or rows[0] != ["status", "submitted_at", "reviewed_by", "reviewed_at",
+                               "household_id", "user_id", "assigned_role", "home_address"]:
+        return {}
+    hosts = {m.get("host_household_id") for m in data["meetings"].values()}
+    latest = {}
+    for row in rows[1:]:
+        if len(row) < 8:
+            continue
+        state, sent, _, reviewed, hid, uid, _, address = (
+            str(v or "").strip() for v in row[:8]
+        )
+        if not address or state.casefold() != "approved" or not hid or hid not in hosts:
+            continue
+        member = data["people"].get(uid, {})
+        if not member.get("is_active") or member.get("household_id") != hid:
+            continue
+        if not data["homes"].get(hid, {}).get("is_active"):
+            continue
+        stamp = reviewed or sent
+        if hid not in latest or stamp >= latest[hid][0]:
+            latest[hid] = (stamp, address)
+    return {hid: pair[1] for hid, pair in latest.items()}
+
+
+def _directions(data, meeting):
+    address = data.get("host_addresses", {}).get(meeting.get("host_household_id"))
+    if not address:
+        return ""
+    url = "https://www.google.com/maps/dir/?" + urlencode({"api": 1, "destination": address})
+    return (f'<a class="lg-directions" href="{escape(url)}" target="_blank" '
+            'rel="noopener noreferrer" title="Get directions in Google Maps" '
+            f'aria-label="Get directions to {escape(address)} in Google Maps">{escape(address)}</a>')
+
+
 def overview(data=None, user=None, items=None, saturday=None, flags=None):
+    directions = ""
     loading = data is None
     name = cue(25) if loading else escape(data["people"][user["user_id"]]["first_name"])
     label = "NEXT MEETING"
@@ -163,11 +208,13 @@ def overview(data=None, user=None, items=None, saturday=None, flags=None):
             day_text = day.strftime("%A, %d %B %Y")
             clock = fmt(m["meeting_time"])
             host, lead, food = names(data, m)
+            if flags.get("dashboard_responsibilities"):
+                directions = _directions(data, m)
             values = [host, lead, "<br>".join(food)]  # one household per line
         else:
             day_text, clock = "No upcoming meetings", "Check back later"
             values = ["—"] * 3
-    cards = "".join(f'<div><span>{title}</span><b>{value}</b></div>'
+    cards = "".join(f'<div><span>{title}</span><b>{value}</b>{directions if title == "Hosting" else ""}</div>'
                     for title,value in zip(("Hosting","Study led by","Snacks"),values))
     if not flags.get("dashboard_responsibilities"):
         cards = ""
@@ -195,25 +242,15 @@ def reply(data, user, mid):
     current = status(data, mid, uid)
     pending = f"dashboard_pending_{mid}_{uid}"
     action = st.session_state.pop(pending, None)
-    st.html(counts(data, mid))
-    with st.container(border=True, key="lgReply"):
-        st.markdown(f"**Your reply · {current}**")
-        for col, (label, icon), value in zip(st.columns(2), ANSWERS, [YES, NO]):
-            saving = action == value
-            col.button(
-                "Saving…" if saving else label,
-                icon=None if saving else icon,
-                key="homeSaving" if saving else f"home_{mid}_{value}",
-                width="stretch",
-                type="primary" if current == value or saving else "secondary",
-                disabled=bool(action) or current == value,
-                on_click=st.session_state.update, args=({pending: value},),
-            )
+    region = st.empty()
     if action:
+        with region.container():
+            _reply_controls(data, mid, current, pending, action)
         require_permission(user, "update_attendance")
         try:
             features.require_attendance(user, dashboard=True)
             save(user, data, mid, {uid}, action)
+            page_cache.clear()
             fresh = read(get_database(), user)
             if fresh["meetings"].get(mid) != data["meetings"][mid]:
                 raise ValueError("Meeting changed. Refresh to see the latest schedule.")
@@ -224,7 +261,25 @@ def reply(data, user, mid):
             st.toast(str(exc), icon="⚠️")
         except Exception:
             st.toast("Reply unconfirmed. Refresh to check before retrying.", icon="⚠️")
-        st.rerun(scope="fragment")
+    with region.container():
+        _reply_controls(data, mid, status(data, mid, uid), pending, None)
+
+
+def _reply_controls(data, mid, current, pending, action):
+    st.html(counts(data, mid))
+    with st.container(border=True, key="lgReply" if not action else "lgReplyBusy"):
+        st.markdown(f"**Your reply · {current}**")
+        for col, (label, icon), value in zip(st.columns(2), ANSWERS, [YES, NO]):
+            saving = action == value
+            col.button(
+                "Saving…" if saving else label,
+                icon=None if saving else icon,
+                key=("homeSaving" if saving else "homeWaiting") if action else f"home_{mid}_{value}",
+                width="stretch",
+                type="primary" if current == value or saving else "secondary",
+                disabled=bool(action) or current == value,
+                on_click=st.session_state.update, args=({pending: value},),
+            )
 
 
 def plans(data,user,items,saturday,flags):
@@ -247,33 +302,40 @@ def plans(data,user,items,saturday,flags):
             host, lead, food = names(data,m)
             food_lines = "".join(f'<small>Snacks · {home}</small>' for home in food)
             upcoming.append(f'<div class="lg-row">{stamp}<div><b>{host} · {fmt(m["meeting_time"])}</b>'
-                            f'<small>Study led by · {lead}</small>{food_lines}</div></div>')
+                            f'{_directions(data, m)}<small>Study led by · {lead}</small>{food_lines}</div></div>')
     return ("".join(mine) or "Nothing for you to do yet.",
             "".join(upcoming) or "No later meetings scheduled.")
 
 
 class DashboardRead:
-    """Extend the attendance reader's single request with public material only."""
+    """Batch published material and optional host address data."""
 
-    def __init__(self, db):
+    def __init__(self, db, include_addresses):
+        self.include_addresses = include_addresses
+        self.requests = []
         self.db = db
         self.cards = {}
         self.tabs = (songs.TAB, guides.TAB)
 
     def values_batch_get(self, ranges):
-        def fetch(tabs):
+        def fetch(tabs, addresses):
             # Both sheets start with meeting ID and four published fields.
             # Exclude draft columns and editor identifiers.
-            response = self.db.values_batch_get(list(ranges) + [t+"!A:E" for t in tabs])
+            query = list(ranges) + [t+"!A:E" for t in tabs]
+            if addresses:
+                query.append("Membership_Requests!F:M")
+            response = self.db.values_batch_get(query)
             results = response["valueRanges"]
-            if len(results) != len(ranges)+len(tabs):
+            if len(results) != len(query):
                 raise ValueError("Incomplete dashboard response.")
+            if addresses:
+                self.requests = results[-1].get("values", [])
             for tab, result in zip(tabs, results[len(ranges):]):
                 self.cards[tab] = result.get("values", [])
             return {"valueRanges": results[:len(ranges)]}
 
         try:
-            return fetch(self.tabs)
+            return fetch(self.tabs, self.include_addresses)
         except Exception as exc:
             # Sheets rejects an entire batch if a first-use tab is missing.
             # Do not retry rate limits or authentication failures.
@@ -284,7 +346,7 @@ class DashboardRead:
             for tab in self.tabs:
                 if tab not in existing:
                     self.cards[tab] = []
-            return fetch(available)
+            return fetch(available, False)
 
 
 def material(field, mid, grid, schema, view):
@@ -313,8 +375,10 @@ def render(user, slot, fields=None, *, flags=None):
         fields = skeleton(slot, flags=flags)
     try:
         def load_page():
-            source = DashboardRead(get_database())
-            return read(source, user), source.cards
+            source = DashboardRead(get_database(), flags.get("dashboard_responsibilities", False))
+            snapshot = read(source, user)
+            snapshot["host_addresses"] = _host_addresses(source.requests, snapshot)
+            return snapshot, source.cards
         data, cards = page_cache.fetch("dashboard",user,load_page)
         now = today()
         saturday = now + timedelta(days=(5-now.weekday())%7)

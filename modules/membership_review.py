@@ -10,8 +10,8 @@ def _snapshot(db, actor):
     if invitations._email() != actor["email"].strip().lower():
         raise PermissionError("Sign in again.")
     people, homes = read(db, actor)  # Checks the live admin role and active status.
-    data = db.values_batch_get([applications.TAB + "!A:L"])["valueRanges"][0]
-    entries = records(data.get("values", []), applications.HEAD)
+    data = db.values_batch_get([applications.TAB + "!A:M"])["valueRanges"][0]
+    entries = records(data.get("values", []), applications.HEAD + ["home_address"])
     pending = {key: row for key, row in entries.items() if row["status"] == "Pending"}
     return people, homes, pending
 
@@ -92,9 +92,15 @@ def decide(actor, original, decision, *, first="", household=None, new_name="",
             else:
                 changes.append(append_request(db.worksheet("Users"),
                     [uid, first, email, role, hid, True, bool(family), stamp, stamp]))
+        if decision=="Rejected" and row.get("home_address"):
+            changes.append(patch(db.worksheet(applications.TAB),row["_row"],12,[""]))
         changes.append(patch(db.worksheet(applications.TAB), row["_row"], 5,
                              [decision, row["submitted_at"], actor["user_id"], stamp, hid, uid, assigned]))
         changes.append(append_request(db.worksheet("Audit_Log"),
             [generate_id("LOG"), stamp, actor["user_id"], "MEMBERSHIP_" + decision.upper(),
              applications.TAB, rid, ("Linked existing member " if link is not None else "") + f"{decision} {uid} {hid} {assigned}".strip()]))
         db.batch_update({"requests": changes})
+
+    if decision == "Approved":
+        from modules.membership_mail import approved
+        return approved(email, rid)

@@ -140,6 +140,9 @@ def _panel(user, state, selection, capacity):
 def _review(user, state, row):
     _, homes, people = state
     rid, person, requested = row["request_id"], row["first_name"], row["household_name"]
+    if row.get("home_address"):
+        st.caption("Home address · for hosting only")
+        st.text(row["home_address"])
     action = st.radio("Decision", ["Approve", "Reject"], horizontal=True, key="decision_"+rid)
     options = {}
     if action == "Approve":
@@ -213,13 +216,15 @@ def _review(user, state, row):
         with target.container(key="reviewBusy"):
             st.button("Saving…", disabled=True, width="stretch")
         try:
-            decide(user, row, "Approved" if action == "Approve" else "Rejected", **options)
+            mailed = decide(user, row, "Approved" if action == "Approve" else "Rejected", **options)
         except (ValueError, PermissionError) as exc:
             st.toast(str(exc), icon="⚠️")
         except Exception:
             st.toast("Save unconfirmed. Refresh before retrying.", icon="⚠️")
         else:
             page_cache.clear()
+            if action == "Approve" and not mailed:
+                st.toast("Approved. Email could not be confirmed. Please let the member know.", icon="⚠️")
             st.toast("Email linked to existing member." if options.get("link") else
                      "Member added." if action == "Approve" else "Request rejected.")
             try:

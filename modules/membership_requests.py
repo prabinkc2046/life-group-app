@@ -58,11 +58,12 @@ def _name(value, label, limit):
     return value
 
 
-def submit_request(first_name, household_name, code):
+def submit_request(first_name, household_name, code, *, address=""):
     """Repeat submissions return the original pending request in this app process."""
     email = invites._email()
     first = _name(first_name, "first name", 60)
     household = _name(household_name, "household name", 120)
+    address = _name(address, "home address", 250) if address.strip() else ""
     # Same reentrant lock as invitation rotation and validation.
     with invites.LOCK:
         if get_user_by_email(email) is not None:
@@ -74,14 +75,20 @@ def submit_request(first_name, household_name, code):
                 return _summary(record)
         if any(r["status"] == "Approved" for r in records):
             raise PermissionError("Your request was approved. Contact an administrator for access.")
-        sheet_id = db.worksheet(TAB).id
+        sheet = db.worksheet(TAB)
+        sheet_id = sheet.id
         code_id = invites.validate_code(code)
         if any(r["code_id"] == code_id for r in records):
             raise PermissionError("Contact an administrator before applying again.")
         stamp = datetime.now(invites.ZONE).isoformat(timespec="seconds")
         values = [token_hex(16), first, email, household, code_id, "Pending", stamp,
                   "", "", "", "", ""]
-        db.batch_update({"requests": [{"appendCells": {
-            "sheetId": sheet_id, "fields": "userEnteredValue",
-            "rows": [invites._cells(values)]}}]})
-        return _summary(dict(zip(HEAD, values)))
+        # setupdb.py owns the schema. Status reads only need columns A:L.
+        values.append(address)
+        changes = []
+        changes.append({"appendCells":{"sheetId":sheet_id,"fields":"userEnteredValue",
+                                        "rows":[invites._cells(values)]}})
+        db.batch_update({"requests":changes})
+    from modules.membership_mail import notify
+    sent = notify(db,values[0])
+    return dict(_summary(dict(zip(HEAD, values))), notified=sent)

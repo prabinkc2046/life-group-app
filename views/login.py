@@ -2,6 +2,7 @@
 from html import escape
 import re
 from modules.database import get_user_by_email
+from modules.membership_mail import SENDER
 import streamlit as st
 from modules.authentication import login, sign_out_button
 from modules import membership_requests as requests
@@ -53,6 +54,34 @@ background:#185c4a;color:white;font:600 15px system-ui}
 .join-time{min-height:24px;color:#496559;text-align:center;font:13px/1.6 system-ui}
 .join-fail{color:#98432c}
 @media(prefers-reduced-motion:reduce){.join-line,.join-check:before,.join-wait:before,.st-key-joinBusy button:before{animation:none}}
+.st-key-lgRequest input{font-size:16px!important}
+.st-key-lgRequest [data-testid="stForm"]{padding:0!important}
+.join-address{background:#eef6f1;color:#375f50;border-radius:12px;padding:12px 14px;
+font:500 14px/1.5 system-ui;overflow-wrap:anywhere}
+@media(min-width:700px){
+[data-testid="stMainBlockContainer"]:has(.st-key-lgRequest [data-testid="stForm"]),
+[data-testid="stMainBlockContainer"]:has(.st-key-lgAccess){max-width:880px!important}
+:is(.st-key-lgRequest,.st-key-lgAccess) [data-testid="stHorizontalBlock"]:has(>[data-testid="stColumn"]){flex-wrap:nowrap!important}
+:is(.st-key-lgRequest,.st-key-lgAccess) [data-testid="stColumn"]{flex:1 1 0!important;min-width:0!important}
+}
+@media(max-width:699px){
+:is(.st-key-lgRequest,.st-key-lgAccess) [data-testid="stColumn"]{width:100%!important;flex:1 1 100%!important;min-width:0!important}
+:is(.st-key-lgRequest,.st-key-lgAccess) [data-testid="stHorizontalBlock"]{flex-wrap:wrap!important}
+}
+[data-testid="stMainBlockContainer"]:has(.st-key-lgAccess){
+min-height:100svh!important;box-sizing:border-box;display:flex!important;flex-direction:column;
+justify-content:center;padding-block:calc(4rem + env(safe-area-inset-top,0px)) calc(4rem + env(safe-area-inset-bottom,0px))!important}
+[data-testid="stMainBlockContainer"]:has(.st-key-lgAccess)>div{flex:0 0 auto!important;width:100%}
+.st-key-lgAccess .join-info{margin-bottom:14px}
+.st-key-lgAccess .join-brand{padding-block:28px}
+.join-section{font:700 17px/1.4 system-ui;color:#164a3c}
+.join-section span{font:500 13px system-ui;color:#637d74}
+.join-hint{font:400 14px/1.5 system-ui;color:#536e65;margin-top:4px}
+.join-from{font:500 14px/1.6 system-ui;color:#174d40;overflow-wrap:anywhere;padding:12px 6px 0;margin-top:14px;border-top:1px solid #dbe8e1}
+.join-from span{display:block;font-size:12px;color:#61796d}
+.st-key-lgRequest [data-baseweb="select"]>div{min-height:44px}
+@media(min-width:700px){.st-key-lgAccess .join-info{min-height:48px}}
+@media(max-width:699px){.st-key-lgAccess [data-testid="stColumn"]+ [data-testid="stColumn"]{border-top:1px solid #dfebe3;padding-top:16px}}
 </style>
 <div class="join-brand"><small>BRISBANE · AUSTRALIA</small><h1>Our Life Group</h1>
 <div class="join-verse">“For where two or three are gathered together in my name,
@@ -96,14 +125,13 @@ def _signin_button():
 def render():
     with st.container(key="lgAccess"):
         st.html(STYLE)
-        _heading("Welcome back", "Use the Google account linked to your membership.")
-        _signin_button()
-        st.html('<div class="join-new"><div class="join-title">New to the group?</div>'
-                '<div class="join-info">You’re welcome here. Joining takes three steps.</div>'
-                '<div class="join-steps"><div><b>1</b>Verify with Google</div>'
-                '<div><b>2</b>Enter your WhatsApp invite code</div>'
-                '<div><b>3</b>An admin approves you</div></div></div>')
-        _request_button()
+        returning, joining = st.columns(2, gap="medium")
+        with returning:
+            _heading("Welcome back", "Use the Google account linked to your membership.")
+            _signin_button()
+        with joining:
+            _heading("New to the group?", "Have your WhatsApp invitation code ready.")
+            _request_button()
 
 
 def _identity(email):
@@ -129,23 +157,41 @@ def _household_name(value):
 
 def _application(state):
     with st.form("joinApplication", border=False, enter_to_submit=False):
-        first = st.text_input("First name", max_chars=60, placeholder="Type your first name only")
-        household = st.text_input("Household name", max_chars=120,
-                                  placeholder="Type a household name, e.g. Prabin & Rach",
-                                  help="Use first names only. Couples can enter the same household name.")
-        code = st.text_input("Invitation code", type="password", max_chars=40,
-                             placeholder="Code from your group admin")
+        left, right = st.columns(2, gap="medium")
+        with left:
+            st.html('<div class="join-section">Your details</div>')
+            first = st.text_input("First name", max_chars=60, placeholder="Type your first name only")
+            household = st.text_input("Household name", max_chars=120,
+                                      placeholder="Prabin & Rach or just Prabin")
+            code = st.text_input("Invitation code", type="password", max_chars=40,
+                                 placeholder="Code from your group admin")
+        with right:
+            st.html('<div class="join-section">Home address <span>Optional</span></div>'
+                    '<div class="join-hint">Hosting? Share your address so members can find you on meeting day.</div>')
+            street = st.text_input("Street address", placeholder="Unit, street number and name", max_chars=135).strip()
+            suburb = st.text_input("Suburb", placeholder="Enter suburb", max_chars=80).strip()
+            region = st.selectbox("State or territory", ["QLD","NSW","VIC","ACT","SA","WA","TAS","NT"],
+                                  index=None, placeholder="Select state")
+            postcode = st.text_input("Postcode (optional)", max_chars=4, placeholder="4 digits").strip()
         action = st.empty()
         if action.form_submit_button("Submit request", type="primary", width="stretch"):
             action.html('<div class="join-check" role="status">Submitting…</div>')
             try:
-                requests.submit_request(first, _household_name(household), code)
+                address = ""
+                if street or suburb or region or postcode:
+                    if not (street and suburb and region):
+                        raise ValueError("Enter street, suburb and state, or leave all address fields blank.")
+                    if postcode and not re.fullmatch(r"[0-9]{4}", postcode):
+                        raise ValueError("Enter a four-digit postcode or leave it blank.")
+                    address = f"{street}, {suburb}, {region} {postcode}".strip()
+                result = requests.submit_request(first, _household_name(household), code, address=address)
+                st.session_state["_joinReceipt"] = (result["request_id"], result.get("notified"))
             except (ValueError, PermissionError) as exc:
                 st.toast(str(exc), icon="⚠️")
             except Exception:
                 st.toast("Submission unconfirmed. Check your status before retrying.", icon="⚠️")
             else:
-                state.update(status="Pending", error="")
+                state.update(status="Pending", error="", notified=result.get("notified"))
             st.rerun(scope="fragment")
 
 
@@ -156,7 +202,11 @@ def _request_panel(email, state):
     if status in ("Pending", "Approved"):
         if status == "Pending":
             title = "Request received"
-            detail = "An administrator will review your request. Check back here for a decision."
+            message = ("An admin has been notified." if state.get("notified")
+                       else "Your request is with the admin team.")
+            detail = (f'{message} You can close this page now.<br>'
+                      'We’ll email you when your membership is approved.'
+                      f'<div class="join-from"><span>Look for an email from</span>{escape(SENDER)}</div>')
         else:
             title = "Request approved"
             detail = "Check your access again. If you still see this message, contact your administrator."
@@ -174,7 +224,7 @@ def _request_panel(email, state):
     button = st.empty()
     feedback = st.empty()
     if button.button("Check status", icon=":material/refresh:", key="checkMembership",
-                     type="primary" if status else "secondary", width="stretch"):
+                     type="secondary", width="stretch"):
         button.html('<div class="join-check" role="status" aria-busy="true">Checking status…</div>')
         feedback.html('<div class="join-time">Looking for updates</div>')
         try:
@@ -191,8 +241,8 @@ def _request_panel(email, state):
         st.rerun(scope="fragment")
     if state["error"]:
         feedback.html(f'<div class="join-time join-fail" role="alert">{state["error"]}</div>')
-    else:
-        label = {"Pending":"Still awaiting approval", "Rejected":"Request declined",
+    elif status != "Pending":
+        label = { "Rejected":"Request declined",
                  "Approved":"Approved", None:"No pending request"}.get(status, "")
         feedback.html(f'<div class="join-time" role="status">{label}</div>')
 
@@ -210,5 +260,7 @@ def render_request(email, loading=None):
     with st.container(key="lgRequest"):
         st.html(STYLE)
         st.html(_identity(email))
-        _request_panel(email, dict(status=status, error=""))
+        rid, sent = st.session_state.get("_joinReceipt", (None, None))
+        notified = bool(status == "Pending" and record and record["request_id"] == rid and sent)
+        _request_panel(email, dict(status=status, error="", notified=notified))
         sign_out_button("joinSignOut")
