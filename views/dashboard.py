@@ -118,7 +118,7 @@ def skeleton(slot, loading=True, *, flags=None):
         for col, (key,card,title) in zip(columns,panels):
             with col.container(border=True, key=card):
                 st.subheader(title)
-                with st.container(height=300, border=False):
+                with st.container(border=False):
                     fields[key] = st.empty()
                     if loading:
                         fields[key].html("".join(
@@ -158,32 +158,6 @@ def names(data, m):
             labels("homes","display_name",["food_household_id","second_food_household_id"]))
 
 
-def _host_addresses(rows, data):
-    """Keep only approved submissions from active members of scheduled hosts."""
-    if not rows or rows[0] != ["status", "submitted_at", "reviewed_by", "reviewed_at",
-                               "household_id", "user_id", "assigned_role", "home_address"]:
-        return {}
-    hosts = {m.get("host_household_id") for m in data["meetings"].values()}
-    latest = {}
-    for row in rows[1:]:
-        if len(row) < 8:
-            continue
-        state, sent, _, reviewed, hid, uid, _, address = (
-            str(v or "").strip() for v in row[:8]
-        )
-        if not address or state.casefold() != "approved" or not hid or hid not in hosts:
-            continue
-        member = data["people"].get(uid, {})
-        if not member.get("is_active") or member.get("household_id") != hid:
-            continue
-        if not data["homes"].get(hid, {}).get("is_active"):
-            continue
-        stamp = reviewed or sent
-        if hid not in latest or stamp >= latest[hid][0]:
-            latest[hid] = (stamp, address)
-    return {hid: pair[1] for hid, pair in latest.items()}
-
-
 def _directions(data, meeting):
     address = data.get("host_addresses", {}).get(meeting.get("host_household_id"))
     if not address:
@@ -214,6 +188,8 @@ def overview(data=None, user=None, items=None, saturday=None, flags=None):
             day = date.fromisoformat(m["meeting_date"])
             if day == saturday:
                 label = "THIS SATURDAY"
+            elif day < saturday:
+                label = "TODAY" if day == today() else "NEXT MEETING"
             day_text = day.strftime("%A, %d %B %Y")
             clock = fmt(m["meeting_time"])
             host, lead, food = names(data, m)
@@ -294,10 +270,12 @@ def _reply_controls(data, mid, current, pending, action):
 def plans(data,user,items,saturday,flags):
     uid = user["user_id"]
     hid = data["people"][uid]["household_id"]
+    now = today()
+    monday = now - timedelta(days=now.weekday())
     mine, upcoming = [], []
     for mid,m in items:
         day = date.fromisoformat(m["meeting_date"])
-        weeks = (day-saturday).days//7
+        weeks = (day - monday).days // 7
         when = "This week" if weeks==0 else "Next week" if weeks==1 else f"In {weeks} weeks"
         stamp = f'<div><b>{day:%d %b}</b><small>{when}</small></div>'
         roles = duties(m,uid,hid,data)
@@ -305,7 +283,7 @@ def plans(data,user,items,saturday,flags):
             pills = "".join(f'<span class="lg-pill">{ROLE_TEXT[role]}</span>' for role in roles)
             mine.append(f'<div class="lg-row">{stamp}<div>{pills}</div></div>')
         if mid != items[0][0] and len(upcoming)<4:
-            if not flags["dashboard_responsibilities"]:
+            if not flags.get("dashboard_responsibilities"):
                 upcoming.append(f'<div class="lg-row">{stamp}<div>{fmt(m["meeting_time"])}</div></div>')
                 continue
             host, lead, food = names(data,m)
@@ -320,43 +298,50 @@ def plans(data,user,items,saturday,flags):
 class DashboardRead:
     """Batch published material and optional host address data."""
 
-    def __init__(self, db, include_addresses):
-        self.include_addresses = include_addresses
-        self.requests = []
+    def __init__(self, db, flags):
+        self.include_addresses = bool(flags.get("dashboard_responsibilities"))
+        self.addresses = {}
         self.db = db
-        self.cards = {}
-        self.tabs = (songs.TAB, guides.TAB)
+        self.cards = {songs.TAB: [], guides.TAB: []}
+        self.tabs = [tab for tab, flag in ((songs.TAB, "dashboard_worship"),
+                                           (guides.TAB, "dashboard_reflections"))
+                     if flags.get(flag)]
 
     def values_batch_get(self, ranges):
-        def fetch(tabs, addresses):
-            # Both sheets start with meeting ID and four published fields.
-            # Exclude draft columns and editor identifiers.
-            query = list(ranges) + [t+"!A:E" for t in tabs]
-            if addresses:
-                query.append("Membership_Requests!F:M")
-            response = self.db.values_batch_get(query)
-            results = response["valueRanges"]
+        def fetch(tabs):
+            query = list(ranges)
+            index = None
+            if self.include_addresses:
+                for i, key in enumerate(ranges):
+                    if key.replace("'", "") == "Households!A:G":
+                        index = i
+                        query[i] = "Households!A:H"
+                        break
+            query.extend(tab + "!A:E" for tab in tabs)
+            results = list(self.db.values_batch_get(query)["valueRanges"])
             if len(results) != len(query):
                 raise ValueError("Incomplete dashboard response.")
-            if addresses:
-                self.requests = results[-1].get("values", [])
+            if index is not None:
+                rows = results[index].get("values", [])
+                if rows and rows[0][7:] == ["home_address"]:
+                    self.addresses = {r[0]: str(r[7]).strip() for r in rows[1:]
+                                      if len(r) > 7 and r[0] and r[7]}
+                # Keep the attendance reader's original seven-column contract.
+                results[index] = dict(results[index], values=[r[:7] for r in rows])
             for tab, result in zip(tabs, results[len(ranges):]):
                 self.cards[tab] = result.get("values", [])
             return {"valueRanges": results[:len(ranges)]}
 
         try:
-            return fetch(self.tabs, self.include_addresses)
+            return fetch(self.tabs)
         except Exception as exc:
-            # Sheets rejects an entire batch if a first-use tab is missing.
-            # Do not retry rate limits or authentication failures.
             if getattr(getattr(exc, "response", None), "status_code", None) != 400:
                 raise
             existing = {sheet.title for sheet in self.db.worksheets()}
             available = [tab for tab in self.tabs if tab in existing]
-            for tab in self.tabs:
-                if tab not in existing:
-                    self.cards[tab] = []
-            return fetch(available, False)
+            if available == self.tabs:
+                raise
+            return fetch(available)
 
 
 def material(field, mid, grid, schema, view):
@@ -381,13 +366,27 @@ def render(user, slot, fields=None, *, flags=None):
     require_permission(user, "view_dashboard")
     if flags is None:
         flags = features.for_user(features.load(),user)
-    if fields is None:
+    expected = {"top"} | {key for key, flag in (
+        ("mine", "duties"), ("next", "upcoming"), ("attendance", "attendance"),
+        ("song", "worship"), ("guide", "reflections")
+    ) if flags.get("dashboard_" + flag)}
+    if fields is None or set(fields) != expected:
         fields = skeleton(slot, flags=flags)
     try:
+        # A cached snapshot may have been built with a different set of ranges.
+        choices = tuple(sorted(k for k, v in flags.items() if k.startswith("dashboard_") and v))
+        if st.session_state.get("_dashboard_choices_households_v1") != choices:
+            page_cache.clear()
+            st.session_state["_dashboard_choices_households_v1"] = choices
+
         def load_page():
-            source = DashboardRead(get_database(), flags.get("dashboard_responsibilities", False))
+            source = DashboardRead(get_database(), flags)
             snapshot = read(source, user)
-            snapshot["host_addresses"] = _host_addresses(source.requests, snapshot)
+            hosts = {m.get("host_household_id") for m in snapshot["meetings"].values()}
+            snapshot["host_addresses"] = {
+                hid: address for hid, address in source.addresses.items()
+                if hid in hosts and snapshot["homes"].get(hid, {}).get("is_active")
+            }
             return snapshot, source.cards
         data, cards = page_cache.fetch("dashboard",user,load_page)
         now = today()
@@ -413,7 +412,7 @@ def render(user, slot, fields=None, *, flags=None):
             else:
                 st.caption("Attendance will open when a meeting is scheduled.")
     mid = items[0][0] if items else None
-    if "song" in fields:
+    if "song" in fields and flags.get("dashboard_worship"):
         material(fields["song"], mid, cards[songs.TAB], songs, weekly_worship)
-    if "guide" in fields:
+    if "guide" in fields and flags.get("dashboard_reflections"):
         material(fields["guide"], mid, cards[guides.TAB], guides, reflections)

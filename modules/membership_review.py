@@ -1,4 +1,5 @@
 """Review pending applications against a fresh directory before each write."""
+import logging
 import re
 from modules import invitations, membership_requests as applications
 from modules.database import get_database
@@ -69,6 +70,10 @@ def decide(actor, original, decision, *, first="", household=None, new_name="",
                 raise ValueError("Enter a first name only, up to 50 characters.")
             if role not in ("Member", "Editor", "Admin") or (role != "Member" and not elevated):
                 raise ValueError("Confirm the selected elevated permissions.")
+            address = " ".join(str(row.get("home_address") or "").split())
+            sheet = db.worksheet("Households")
+            if sheet.row_values(1) != "household_id display_name primary_user_id can_host is_active created_at updated_at home_address".split():
+                raise ValueError("Complete household address setup before approving members.")
             assigned = role
             uid = generate_id("USR") if link is None else ""
             if household is None:
@@ -77,11 +82,18 @@ def decide(actor, original, decision, *, first="", household=None, new_name="",
                     raise ValueError("That household already exists. Select it or check inactive households.")
                 hid = generate_id("HH")
                 changes.append(append_request(db.worksheet("Households"),
-                    [hid, name, uid, False, True, stamp, stamp]))
+                    [hid, name, uid, False, True, stamp, stamp, address]))
             else:
                 hid = household["household_id"]
                 if not household["is_active"] or household != homes.get(hid):
                     raise ValueError("Household changed. Refresh and check the selection.")
+                if address:
+                    number = homes[hid]["_row"]
+                    live = sheet.row_values(number, value_render_option="FORMULA")
+                    if not live or live[0] != hid:
+                        raise ValueError("Household changed. Refresh before approving.")
+                    if len(live) < 8 or not str(live[7]).strip():
+                        changes.append(patch(sheet, number, 6, [stamp, address]))
             existing = match_member(people, hid, first)
             if existing is not None or link is not None:
                 if not existing or not link or existing != link or household is None:
@@ -101,6 +113,14 @@ def decide(actor, original, decision, *, first="", household=None, new_name="",
              applications.TAB, rid, ("Linked existing member " if link is not None else "") + f"{decision} {uid} {hid} {assigned}".strip()]))
         db.batch_update({"requests": changes})
 
-    if decision == "Approved":
+    if decision == "Rejected":
+        return False
+
+    try:
         from modules.membership_mail import approved
-        return approved(email, rid)
+        return approved(email, rid) is True
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "Approval saved but notification failed (%s)", type(exc).__name__
+        )
+        return False

@@ -173,7 +173,7 @@ button[data-lg-wait="true"]::after {
 
 ICONS = dict(dashboard="space_dashboard", schedule="calendar_month", roster="assignment",
              attendance="how_to_reg", worship="music_note", reflections="menu_book",
-             requests="person_add", households="diversity_3", settings="settings")
+             requests="person_add", households="diversity_3", my_household="home", settings="settings")
 
 
 def _menu_click(page):
@@ -236,6 +236,8 @@ def render(user, flags):
                 manage()
             nav("Settings", "settings")
         section("Account")
+        if has_permission(user, "view_dashboard"):
+            nav("My household", "my_household")
         st.button("Refresh", icon=":material/refresh:", key="refresh_application",
                   width="stretch", on_click=clear)
         sign_out_button("logout_application", sidebar=True)

@@ -3,7 +3,7 @@ import streamlit as st
 route = st.session_state.get("current_page", "dashboard")
 if route == "members":
     route = st.session_state.current_page = "households"
-titles = {"settings":"Settings", "requests":"Membership requests", "reflections":"Questions & reflections", "worship":"Weekly worship", "dashboard": "Dashboard", "households": "Households & Members", "schedule": "Meeting Schedule", "roster": "Roster", "attendance": "Attendance"}
+titles = {"my_household":"My household", "settings":"Settings", "requests":"Membership requests", "reflections":"Questions & reflections", "worship":"Weekly worship", "dashboard": "Dashboard", "households": "Households & Members", "schedule": "Meeting Schedule", "roster": "Roster", "attendance": "Attendance"}
 title = titles.get(route, "Dashboard") if st.user.is_logged_in else "Sign in"
 st.set_page_config(page_title=f"{title} | Our Life Group", page_icon="🌿",
                    layout="wide", initial_sidebar_state="auto")
@@ -17,14 +17,17 @@ from views import login, sidebar, dashboard, family_hub, meeting_schedule, roste
 
 load_theme()
 if not st.user.is_logged_in:
+    st.session_state.pop("_my_home_form", None)
     st.session_state.pop("_nav_profile", None)
     page_cache.clear()
     st.session_state.pop("_lg_last_rendered", None)
     login.render()
     st.stop()
 
-pages = {"settings":settings_page, "requests":membership_review, "reflections":reflections, "worship":worship, "dashboard": dashboard, "households": family_hub, "schedule": meeting_schedule, "roster": roster, "attendance": attendance}
-permissions = {"requests":"manage_members", "reflections":"view_reflections", "worship":"view_worship",
+from views import my_household
+
+pages = {"my_household":my_household, "settings":settings_page, "requests":membership_review, "reflections":reflections, "worship":worship, "dashboard": dashboard, "households": family_hub, "schedule": meeting_schedule, "roster": roster, "attendance": attendance}
+permissions = {"my_household":"view_dashboard", "requests":"manage_members", "reflections":"view_reflections", "worship":"view_worship",
                "dashboard":"view_dashboard", "attendance":"view_attendance",
                "schedule":"view_roster", "roster":"view_roster", "households":"manage_households"}
 if route not in pages:
@@ -74,7 +77,7 @@ st.sidebar.html(f"""<style>
     .st-key-nav_{route} button {{box-shadow:inset 4px 0 #4ba78c}}
     </style>""")
 
-with navigation_read(route if cold else None) as batch:
+with navigation_read(route if cold and route != "dashboard" else None) as batch:
     try:
         user = authenticate_user()
     except BaseException:
@@ -126,7 +129,7 @@ with navigation_read(route if cold else None) as batch:
             settings_page.render(user, slot, fields, flags=raw)
         elif route == "dashboard":
             dashboard.render(user, slot, fields, flags=flags)
-        elif route in ("dashboard", "worship", "reflections", "households", "requests"):
+        elif route in ("my_household", "worship", "reflections", "households", "requests"):
             page.render(user, slot, fields)
         else:
             page.render(user, slot)

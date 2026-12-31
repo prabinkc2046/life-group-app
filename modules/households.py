@@ -35,7 +35,10 @@ def append_request(worksheet,values):
 
 
 def validate_headers(worksheet,expected_headers):
-    if worksheet.row_values(1)!=expected_headers:
+    actual = worksheet.row_values(1)
+    if worksheet.title == "Households" and actual == HOUSEHOLD_HEADERS + ["home_address"]:
+        return
+    if actual != expected_headers:
         raise ValueError(f"Check column headings in {worksheet.title}.")
 
 
@@ -43,6 +46,7 @@ def get_households(include_inactive=True):
     result = []
     for h in get_records("Households"):
         if h.get("household_id") and (include_inactive or is_true(h["is_active"])):
+            h.pop("home_address", None)
             result.append(dict(h,can_host=is_true(h["can_host"]),is_active=is_true(h["is_active"])))
     return sorted(result,key=lambda h:h["display_name"].casefold())
 
