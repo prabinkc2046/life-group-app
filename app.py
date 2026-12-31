@@ -1,5 +1,13 @@
 import streamlit as st
 
+# Accept only the membership review destination. Permissions are checked below.
+review_link = st.query_params.get("page") == "requests"
+pending = st.context.cookies.get("lg_review_pending") == "1"
+
+if st.user.is_logged_in:
+    if review_link or (pending and "current_page" not in st.session_state):
+        st.session_state.current_page = "requests"
+
 route = st.session_state.get("current_page", "dashboard")
 if route == "members":
     route = st.session_state.current_page = "households"
@@ -7,6 +15,22 @@ titles = {"my_household":"My household", "settings":"Settings", "requests":"Memb
 title = titles.get(route, "Dashboard") if st.user.is_logged_in else "Sign in"
 st.set_page_config(page_title=f"{title} | Our Life Group", page_icon="🌿",
                    layout="wide", initial_sidebar_state="auto")
+
+# Google sign-in creates a new session. Remember only the destination for 10 minutes.
+if st.user.is_logged_in:
+    if review_link:
+        del st.query_params["page"]
+    if pending and not st.session_state.get("_review_cookie_cleared"):
+        st.html(
+            '<script>document.cookie="lg_review_pending=; Path=/; Max-Age=0; SameSite=Lax";</script>',
+            unsafe_allow_javascript=True,
+        )
+        st.session_state["_review_cookie_cleared"] = True
+elif review_link:
+    st.html(
+        '<script>document.cookie="lg_review_pending=1; Path=/; Max-Age=600; SameSite=Lax";</script>',
+        unsafe_allow_javascript=True,
+    )
 
 from modules import page_cache, settings as features
 from views import settings as settings_page
