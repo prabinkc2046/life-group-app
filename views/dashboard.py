@@ -16,13 +16,20 @@ from modules import worship as songs, reflections as guides
 
 STYLE = CSS + """
 <style>
-.lg-grid a.lg-directions,.lg-row a.lg-directions{display:flex;align-items:center;
- gap:6px;width:fit-content;max-width:100%;min-height:44px;font-size:15px;
- line-height:1.4;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
-.lg-grid a.lg-directions{color:white!important}
-.lg-row a.lg-directions{color:#166049!important}
-.lg-directions:after{content:"↗";text-decoration:none}
-.lg-directions:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.lg-grid a.lg-directions,.lg-row a.lg-directions{grid-column:1/-1;display:flex;
+ flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;
+ min-height:44px;margin-top:8px;padding-top:8px;text-decoration:none!important}
+.lg-grid a.lg-directions{color:#fff!important;border-top:1px solid #ffffff2b}
+.lg-row a.lg-directions{color:#355e50!important;border-top:1px solid #e1ebe4}
+.lg-grid a.lg-directions span.lg-address,.lg-row a.lg-directions span.lg-address{
+ flex:1 1 150px;min-width:0;font-size:14px;line-height:1.45;color:inherit;
+ overflow-wrap:anywhere}
+.lg-grid a.lg-directions span.lg-go,.lg-row a.lg-directions span.lg-go{
+ flex:none;font-size:13px;font-weight:700;line-height:1;padding:9px 14px;
+ border-radius:20px;color:#103f34}
+.lg-grid a.lg-directions span.lg-go{background:#e8d4a7}
+.lg-row a.lg-directions span.lg-go{background:#e4f0e9}
+.lg-directions:focus-visible{outline:2px solid currentColor;outline-offset:3px;border-radius:4px}
 .lg-hero{background:radial-gradient(circle at 95% 0%,#357864,transparent 48%),#124b3d;
  color:white;border-radius:20px;padding:24px;margin:12px 0 16px}
 .lg-hero small{display:inline-block;letter-spacing:.1em;font-weight:700;color:#103f34;
@@ -183,8 +190,10 @@ def _directions(data, meeting):
         return ""
     url = "https://www.google.com/maps/dir/?" + urlencode({"api": 1, "destination": address})
     return (f'<a class="lg-directions" href="{escape(url)}" target="_blank" '
-            'rel="noopener noreferrer" title="Get directions in Google Maps" '
-            f'aria-label="Get directions to {escape(address)} in Google Maps">{escape(address)}</a>')
+            'rel="noopener noreferrer" '
+            f'aria-label="Get directions to {escape(address)} in Google Maps">'
+            f'<span class="lg-address">{escape(address)}</span>'
+            '<span class="lg-go">Directions</span></a>')
 
 
 def overview(data=None, user=None, items=None, saturday=None, flags=None):
@@ -302,7 +311,8 @@ def plans(data,user,items,saturday,flags):
             host, lead, food = names(data,m)
             food_lines = "".join(f'<small>Snacks · {home}</small>' for home in food)
             upcoming.append(f'<div class="lg-row">{stamp}<div><b>{host} · {fmt(m["meeting_time"])}</b>'
-                            f'{_directions(data, m)}<small>Study led by · {lead}</small>{food_lines}</div></div>')
+                            f'<small>Study led by · {lead}</small>{food_lines}</div>'
+                            f'{_directions(data, m)}</div>')
     return ("".join(mine) or "Nothing for you to do yet.",
             "".join(upcoming) or "No later meetings scheduled.")
 
